@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef D_USDBREP_H
+#define D_USDBREP_H
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ABI v1. All modeling calls are serialized inside this runtime. Every producer
+ * leaves its inputs unchanged and sets *out=NULL on failure. Output slots must
+ * not already own a handle. Free only with the matching destroy function.
+ * Never use a handle after destroy, or destroy it concurrently with another call.
+ * Native crashes/abort cannot be caught: isolate untrusted jobs in processes. */
+typedef struct DbBody DbBody;
+typedef struct DbCurve DbCurve;
+typedef struct DbMesh DbMesh;
+typedef struct DbVec3 { double x, y, z; } DbVec3;
+typedef struct DbBounds { DbVec3 min, max; } DbBounds;
+typedef struct DbCounts { size_t vertices, edges, faces; } DbCounts;
+typedef struct DbEdgeInfo { DbVec3 start, end; double length; } DbEdgeInfo;
+typedef struct DbClosest { DbVec3 point; double distance; } DbClosest;
+typedef struct DbInterval { double min, max; } DbInterval;
+typedef struct DbTessellation {
+    double chord_height, curve_angle_degrees, surface_angle_degrees;
+    double max_edge_length, max_aspect_ratio;
+} DbTessellation;
+/* Borrowed arrays live until mesh_destroy; no array references the source body.
+ * Normals are per polygon corner. source_faces has one entry per polygon,
+ * indexing the source body's face list; UINT32_MAX means unavailable.
+ * XYZ are double precision. Polygon indices are uint32_t. */
+typedef struct DbMeshView {
+    const DbVec3* points;
+    size_t point_count;
+    const uint32_t* indices;
+    size_t index_count;
+    const uint32_t* face_sizes;
+    const uint32_t* source_faces;
+    size_t face_count;
+    const DbVec3* corner_normals;
+} DbMeshView;
+
+typedef int32_t DbStatus;
+enum { DB_OK=0, DB_INVALID_ARGUMENT=1, DB_KERNEL_ERROR=2, DB_OUT_OF_MEMORY=3,
+       DB_EXCEPTION=4, DB_UNSUPPORTED=5 };
+enum { DB_UNION=0, DB_DIFFERENCE=1, DB_INTERSECTION=2 };
+enum { DB_LINEAR=0, DB_CIRCULAR=1, DB_BLEND=2 };
+/* Errors are thread-local, valid until the next status-returning call on that
+ * thread. destroy preserves diagnostics. kernel_status is 0 for bridge errors;
+ * upstream success is SM_SUCCESS=1000, normalized to DB_OK here. */
+uint32_t dbrep_abi_version(void);
+const char* dbrep_upstream_commit(void);
+const char* dbrep_last_error(void);
+int64_t dbrep_last_kernel_status(void);
+DbStatus dbrep_initialize(void);
+void dbrep_body_destroy(DbBody* body);
+void dbrep_curve_destroy(DbCurve* curve);
+void dbrep_mesh_destroy(DbMesh* mesh);
+
+DbStatus dbrep_box(DbVec3 min, DbVec3 size, DbBody** out);
+DbStatus dbrep_sphere(DbVec3 center, double radius, DbBody** out);
+DbStatus dbrep_cylinder(DbVec3 base, double radius, double height, DbBody** out);
+DbStatus dbrep_cone(DbVec3 base, double base_radius, double top_radius, double height, DbBody** out);
+DbStatus dbrep_torus(DbVec3 center, double major_radius, double minor_radius, DbBody** out);
+DbStatus dbrep_body_copy(const DbBody* body, DbBody** out);
+DbStatus dbrep_boolean(const DbBody* a, const DbBody* b, int32_t operation, DbBody** out);
+DbStatus dbrep_translate(const DbBody* body, DbVec3 delta, DbBody** out);
+DbStatus dbrep_rotate(const DbBody* body, DbVec3 origin, DbVec3 axis, double degrees, DbBody** out);
+DbStatus dbrep_scale(const DbBody* body, DbVec3 factors, DbBody** out);
+/* Remove the positive side of the plane, leaving an OPEN boundary (no cap). */
+DbStatus dbrep_cut(const DbBody* body, DbVec3 origin, DbVec3 normal, DbBody** out);
+/* Edge indices belong to this exact body. Copies map selected topology using
+ * SMLib's explicit source-to-copy map, never by assuming traversal order. */
+DbStatus dbrep_fillet(const DbBody* body, const uint32_t* edges, size_t count,
+                     double radius, int32_t profile, int32_t continuity, DbBody** out);
+DbStatus dbrep_fillet_all(const DbBody* body, double radius, DbBody** out);
+DbStatus dbrep_chamfer_all(const DbBody* body, double width, DbBody** out);
+DbStatus dbrep_shell(const DbBody* body, const uint32_t* open_faces, size_t count,
+                    double offset, int32_t extended, DbBody** out);
+DbStatus dbrep_offset(const DbBody* body, double offset, int32_t extended, DbBody** out);
+
+DbStatus dbrep_counts(const DbBody* body, DbCounts* out);
+DbStatus dbrep_is_manifold(const DbBody* body, int32_t* out);
+DbStatus dbrep_volume(const DbBody* body, double relative_accuracy, double* out);
+DbStatus dbrep_area(const DbBody* body, double relative_accuracy, double* out);
+DbStatus dbrep_bounds(const DbBody* body, int32_t tight, DbBounds* out);
+DbStatus dbrep_closest_point(const DbBody* body, DbVec3 point, DbClosest* out);
+DbStatus dbrep_vertex_point(const DbBody* body, uint32_t index, DbVec3* out);
+DbStatus dbrep_edge_info(const DbBody* body, uint32_t index, DbEdgeInfo* out);
+DbStatus dbrep_tessellate(const DbBody* body, const DbTessellation* options, DbMesh** out);
+DbStatus dbrep_mesh_view(const DbMesh* mesh, DbMeshView* out);
+
+DbStatus dbrep_line(DbVec3 start, DbVec3 end, DbCurve** out);
+/* Circle lies in the XY plane. Interpolating spline needs >=4 finite points. */
+DbStatus dbrep_circle(DbVec3 center, double radius, DbCurve** out);
+DbStatus dbrep_interpolate(const DbVec3* points, size_t count, DbCurve** out);
+DbStatus dbrep_curve_interval(const DbCurve* curve, DbInterval* out);
+DbStatus dbrep_curve_point(const DbCurve* curve, double parameter, DbVec3* out);
+DbStatus dbrep_linear_sweep(const DbCurve* const* curves, size_t count, DbVec3 direction,
+                           double distance, int32_t cap, DbBody** out);
+DbStatus dbrep_revolve(const DbCurve* const* curves, size_t count, DbVec3 origin,
+                      DbVec3 axis, double degrees, int32_t cap, DbBody** out);
+/* Native SMLib persistence (.smb), not USD/STEP. ASCII flag is 0 or 1. */
+DbStatus dbrep_read_smb(const char* filename, int32_t ascii, DbBody** out);
+DbStatus dbrep_write_smb(const DbBody* body, const char* filename, int32_t ascii);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

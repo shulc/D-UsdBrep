@@ -1,0 +1,16 @@
+/.build/
+/.dub/
+/extern/
+/dub.selections.json
+*.o
+*.obj
+*.a
+*.so
+*.dll
+*.dylib
+*.exe
+*.smb
+*.obj
+__pycache__/
+.DS_Store
+._*

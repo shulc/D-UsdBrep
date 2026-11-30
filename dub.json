@@ -1,0 +1,20 @@
+{
+    "name": "d-usdbrep",
+    "description": "Owned D bindings to NVIDIA USD BRep's SMLib modeling kernel through a narrow C ABI",
+    "license": "Apache-2.0",
+    "authors": ["Alexander Shagarov"],
+    "sourcePaths": ["source"],
+    "importPaths": ["source"],
+    "targetPath": ".build/dub",
+    "preBuildCommands-posix": ["python3 \"$PACKAGE_DIR/tools/build.py\""],
+    "lflags-posix": ["$PACKAGE_DIR/.build/native/libdusdbrep.a"],
+    "libs-linux": ["stdc++", "pthread", "m"],
+    "libs-osx": ["c++"],
+    "configurations": [
+        {"name": "library", "targetType": "staticLibrary"},
+        {"name": "example", "targetType": "executable", "targetName": "modeling",
+         "mainSourceFile": "examples/modeling.d"},
+        {"name": "contracts", "targetType": "executable", "targetName": "contracts",
+         "mainSourceFile": "tests/contracts.d"}
+    ]
+}
