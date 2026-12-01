@@ -34,6 +34,8 @@ void initialize() {check(dbrep_initialize());}
 string upstreamCommit() {return dbrep_upstream_commit().fromStringz.idup;}
 uint abiVersion() nothrow @nogc {return dbrep_abi_version();}
 
+enum ComponentDomain : uint { vertex, edge, face }
+
 /// The body owns its native topology. Indices are local to this exact Body;
 /// reacquire indices after any modeling operation. close() is idempotent.
 struct Body {
@@ -65,6 +67,11 @@ struct Body {
     }
     BoundaryTopology topology(double chordHeight,size_t perEdgeLimit=4096,size_t totalLimit=1_000_000) const {
         DbTopology* p;check(dbrep_topology(handle_,chordHeight,perEdgeLimit,totalLimit,&p));return BoundaryTopology(p);
+    }
+    Body componentSubset(ComponentDomain domain,scope const(uint)[] ids,bool remainder=false) const {
+        DbBody* result;
+        check(dbrep_component_subset(handle_,cast(uint)domain,ids.ptr,ids.length,remainder,&result));
+        return Body(result);
     }
     Body clone() const {DbBody* p;check(dbrep_body_copy(handle_,&p));return Body(p);}
     Body booleanWith(scope const ref Body other,BooleanOperation operation) const {

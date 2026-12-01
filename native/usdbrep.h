@@ -97,6 +97,11 @@ DbStatus dbrep_sphere(DbVec3 center, double radius, DbBody** out);
 DbStatus dbrep_cylinder(DbVec3 base, double radius, double height, DbBody** out);
 DbStatus dbrep_cone(DbVec3 base, double base_radius, double top_radius, double height, DbBody** out);
 DbStatus dbrep_torus(DbVec3 center, double major_radius, double minor_radius, DbBody** out);
+/* Extract selected topology with its boundary (domain 0 vertex, 1 edge, 2 face).
+ * With remainder=1 remove selected components and their incident faces.
+ * Output owns its topology; a completely removed body has zero components. */
+DbStatus dbrep_component_subset(const DbBody*,uint32_t domain,const uint32_t* indices,
+                                size_t count,int32_t remainder,DbBody** out);
 DbStatus dbrep_body_copy(const DbBody* body, DbBody** out);
 DbStatus dbrep_boolean(const DbBody* a, const DbBody* b, int32_t operation, DbBody** out);
 DbStatus dbrep_translate(const DbBody* body, DbVec3 delta, DbBody** out);

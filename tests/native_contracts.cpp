@@ -43,6 +43,32 @@ int main(){
     // Selection mapping must refer to the chosen source edge, not traversal order
     // in a copied BRep: its endpoints disappear, all other box corners survive.
     DbEdgeInfo edge{};OK(dbrep_edge_info(box.p,0,&edge));
+    for(uint32_t domain=0;domain<3;++domain) {
+        uint32_t first=0;
+        BodyOwner extracted,remainder;
+        OK(dbrep_component_subset(box.p,domain,&first,1,0,&extracted.p));
+        OK(dbrep_component_subset(box.p,domain,&first,1,1,&remainder.p));
+        DbCounts piece{},rest{};
+        OK(dbrep_counts(extracted.p,&piece));OK(dbrep_counts(remainder.p,&rest));
+        EXPECT(piece.vertices==(domain==0?1u:domain==1?2u:4u));
+        EXPECT(piece.edges==(domain==0?0u:domain==1?1u:4u));
+        EXPECT(piece.faces==(domain==2?1u:0u));EXPECT(rest.faces==3+domain);
+    }
+    EXPECT(near(volume(box.p),1000));
+    {
+        DbTopology* topology=nullptr;
+        OK(dbrep_topology(box.p,.01,4096,100000,&topology));
+        DbTopologyView boundary{};OK(dbrep_topology_view(topology,&boundary));
+        uint32_t adjacent[]={0,1};const auto vertex=boundary.edges[0].start_vertex;
+        while(adjacent[1]<boundary.edge_count&&boundary.edges[adjacent[1]].start_vertex!=vertex&&
+              boundary.edges[adjacent[1]].end_vertex!=vertex)++adjacent[1];
+        EXPECT(adjacent[1]<boundary.edge_count);
+        BodyOwner wires;OK(dbrep_component_subset(box.p,1,adjacent,2,0,&wires.p));
+        DbCounts wireCounts{};OK(dbrep_counts(wires.p,&wireCounts));
+        EXPECT(wireCounts.vertices==3&&wireCounts.edges==2&&wireCounts.faces==0);
+        adjacent[1]=adjacent[0];EXPECT(dbrep_component_subset(box.p,1,adjacent,2,0,&bad)==DB_INVALID_ARGUMENT&&!bad);
+        dbrep_topology_destroy(topology);
+    }
     uint32_t chosen=0;BodyOwner fillet;
     OK(dbrep_fillet(box.p,&chosen,1,0.5,DB_CIRCULAR,1,&fillet.p));
     EXPECT(volume(fillet.p)<1000&&volume(fillet.p)>990);

@@ -67,6 +67,7 @@ extern(C) nothrow @nogc {
     DbStatus dbrep_cylinder(DbVec3,double,double,DbBody**);
     DbStatus dbrep_cone(DbVec3,double,double,double,DbBody**);
     DbStatus dbrep_torus(DbVec3,double,double,DbBody**);
+    DbStatus dbrep_component_subset(const(DbBody)*,uint,const(uint)*,size_t,int,DbBody**);
     DbStatus dbrep_body_copy(const(DbBody)*,DbBody**);
     DbStatus dbrep_boolean(const(DbBody)*,const(DbBody)*,int,DbBody**);
     DbStatus dbrep_translate(const(DbBody)*,DbVec3,DbBody**);

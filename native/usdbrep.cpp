@@ -217,6 +217,62 @@ DbStatus dbrep_cone(DbVec3 base,double r0,double r1,double height,DbBody** out){
 DbStatus dbrep_torus(DbVec3 center,double major,double minor,DbBody** out){return produce(out,[&]{
     point(center);positive(major);positive(minor);require(major>minor,"major radius must exceed minor radius");
     return create([&](SmBrep*& p){return SmApiCreateTorus(native(center),major,minor,p);},"torus");});}
+DbStatus dbrep_component_subset(const DbBody* b,uint32_t domain,const uint32_t* ids,size_t count,
+                                int32_t remainder,DbBody** out) {
+    return produce(out,[&]{
+        body(b);require(domain<=2&&(remainder==0||remainder==1),"invalid component subset");
+        selection(ids,count,domain==0?b->vertices.GetSize():domain==1?b->edges.GetSize():b->faces.GetSize());
+        std::unordered_set<SmVertex*> vertices;
+        std::unordered_set<SmEdge*> edges;
+        std::unordered_set<SmFace*> faces;
+        for(size_t i=0;i<count;++i) {
+            if(domain==0)vertices.insert(b->vertices[ids[i]]);
+            if(domain==1)edges.insert(b->edges[ids[i]]);
+            if(domain==2)faces.insert(b->faces[ids[i]]);
+        }
+        if(remainder) {
+            // Surviving faces own their boundaries. Preserve unrelated wires
+            // and isolated vertices even when they share the same body.
+            for(ULONG i=0;i<b->edges.GetSize();++i) {
+                auto* edge=b->edges[i];
+                if(vertices.count(edge->GetStartVertex())||vertices.count(edge->GetEndVertex()))edges.insert(edge);
+            }
+            for(auto* edge:edges) {
+                SmTArray<SmFace*> incident;edge->GetFaces(incident);
+                for(ULONG i=0;i<incident.GetSize();++i)faces.insert(incident[i]);
+            }
+            for(auto* vertex:vertices) {
+                SmTArray<SmFace*> incident;vertex->GetFaces(incident);
+                for(ULONG i=0;i<incident.GetSize();++i)faces.insert(incident[i]);
+            }
+            for(ULONG i=0;i<b->faces.GetSize();++i) {
+                auto* face=b->faces[i];if(!faces.erase(face))faces.insert(face);
+            }
+            for(ULONG i=0;i<b->edges.GetSize();++i) {
+                auto* edge=b->edges[i];if(!edges.erase(edge)&&edge->IsWire())edges.insert(edge);
+            }
+            for(ULONG i=0;i<b->vertices.GetSize();++i) {
+                auto* v=b->vertices[i];if(!vertices.erase(v)&&v->IsShellVertex())vertices.insert(v);
+            }
+        }
+        for(auto* face:faces){face->GetVertices(vertices);face->GetEdges(edges);}
+        for(auto* edge:edges){vertices.insert(edge->GetStartVertex());vertices.insert(edge->GetEndVertex());}
+        SmCopyBrepMap copies;
+        auto result=copy(b,&copies);
+        SmTemporaryChangeValue<SmBoolean> editing(result->m_bEditingEnabled,TRUE);
+        for(ULONG i=0;i<b->faces.GetSize();++i)if(!faces.count(b->faces[i]))
+            check(result->DeleteFace(mapped(copies,b->faces[i]),FALSE),"remove face");
+        for(ULONG i=0;i<b->edges.GetSize();++i)if(!edges.count(b->edges[i])) {
+            auto* edge=mapped(copies,b->edges[i]);require(edge->IsWire(),"subset still references an edge");
+            check(result->DeleteEdge(edge),"remove wire edge");
+        }
+        for(ULONG i=0;i<b->vertices.GetSize();++i)if(!vertices.count(b->vertices[i])) {
+            auto* vertex=mapped(copies,b->vertices[i]);require(vertex->IsShellVertex(),"subset still references a vertex");
+            check(result->DeleteVertex(vertex),"remove isolated vertex");
+        }
+        return result;
+    });
+}
 DbStatus dbrep_body_copy(const DbBody* b,DbBody** out){return produce(out,[&]{return copy(b);});}
 DbStatus dbrep_boolean(const DbBody* a,const DbBody* b,int32_t op,DbBody** out){return produce(out,[&]{
     require(op>=DB_UNION&&op<=DB_INTERSECTION,"invalid Boolean operation");
