@@ -27,6 +27,26 @@ file(GLOB SMLIB_SOURCES CONFIGURE_DEPENDS "${USDBREP_SOURCE}/source/SMLib/src/*.
 file(GLOB SMAPI_SOURCES CONFIGURE_DEPENDS "${USDBREP_SOURCE}/source/SM_API/src/*.cpp")
 list(FILTER SMLIB_SOURCES EXCLUDE REGEX "/StdAfx\\.cpp$")
 list(FILTER SMAPI_SOURCES EXCLUDE REGEX "/StdAfx\\.cpp$")
+# On tiny knot spans an accepted bisection step can round back to the
+# current parameter. Compile the pinned source with a forward-progress guard.
+set(CURVE_SOURCE "${USDBREP_SOURCE}/source/SMLib/src/SmCurve.cpp")
+file(READ "${CURVE_SOURCE}" CURVE_CODE)
+set(STEP "      dCurT += dParamStepSize;
+      sm_Output(sNextPV,dCurT,")
+string(FIND "${CURVE_CODE}" "${STEP}" STEP_POSITION)
+if(STEP_POSITION EQUAL -1)
+    message(FATAL_ERROR "Pinned curve bisection implementation changed")
+endif()
+set(PROGRESS [=[      if (dCurT + dParamStepSize == dCurT && dCurT < crInterval.GetMax())
+        {
+          dParamStepSize = std::nextafter(dCurT, crInterval.GetMax()) - dCurT;
+          SER(Evaluate(dCurT+dParamStepSize,1,TRUE,sNextPV,TRUE));
+        }
+]=])
+string(REPLACE "${STEP}" "${PROGRESS}${STEP}" CURVE_CODE "${CURVE_CODE}")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/SmCurve.cpp" CONTENT "${CURVE_CODE}")
+list(REMOVE_ITEM SMLIB_SOURCES "${CURVE_SOURCE}")
+list(APPEND SMLIB_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/SmCurve.cpp")
 add_library(usdbrep_kernel OBJECT ${SMLIB_SOURCES} ${SMAPI_SOURCES})
 target_include_directories(usdbrep_kernel PUBLIC
     "${USDBREP_SOURCE}/source/SMLib/inc" "${USDBREP_SOURCE}/source/SM_API/inc")
