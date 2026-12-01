@@ -93,6 +93,7 @@ extern(C) nothrow @nogc {
     DbStatus dbrep_interpolate(const(DbVec3)*,size_t,DbCurve**);
     DbStatus dbrep_curve_interval(const(DbCurve)*,DbInterval*);
     DbStatus dbrep_curve_point(const(DbCurve)*,double,DbVec3*);
+    DbStatus dbrep_bridge(const(DbVec3)*,size_t,const(DbVec3)*,size_t,DbBody**);
     DbStatus dbrep_linear_sweep(const(DbCurve*)*,size_t,DbVec3,double,int,DbBody**);
     DbStatus dbrep_revolve(const(DbCurve*)*,size_t,DbVec3,DbVec3,double,int,DbBody**);
     DbStatus dbrep_read_smb(const(char)*,int,DbBody**);

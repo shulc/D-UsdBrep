@@ -15,6 +15,7 @@
 #include <SmApiFillets.h>
 #include <SmApiQueries.h>
 #include <SmApiCurves.h>
+#include <SmApiSurfaces.h>
 #include <SmApiImportExport.h>
 #include <algorithm>
 #include <cmath>
@@ -139,6 +140,47 @@ SmTArray<SmCurve*> profile(const DbCurve* const* curves,size_t count) {
     for(size_t i=0;i<count;++i) result.Add(nativeCurve(curves[i]));
     return result;
 }
+// These profiles are private to the operation: knot compatibility can rewrite them.
+std::unique_ptr<SmBSplineCurve> bridgeProfile(const DbVec3* sites,size_t count) {
+    require(sites && count>=2 && count<=std::numeric_limits<ULONG>::max(),"invalid bridge profile");
+    SmTArray<SmPoint3d> poles;
+    for(size_t i=0;i<count;++i) {
+        point(sites[i]);
+        poles.Add(native(sites[i]));
+    }
+    require(poles[0].DistanceBetweenSquared(poles[count-1])>1e-24,"bridge requires open profiles");
+    if(count>=4) {
+        auto fit=nativeResult<SmCurve>([&](SmCurve*& c){return SmApiCreateCurveInterpPoints(poles,c);},"bridge spline");
+        auto* spline=dynamic_cast<SmBSplineCurve*>(fit.get());
+        require(spline,"expected a B-spline profile");
+        fit.release();
+        return std::unique_ptr<SmBSplineCurve>(spline);
+    }
+    SmTArray<double> knots;
+    SmTArray<ULONG> mult;
+    ULONG degree=1;
+    knots.Add(0.0);
+    if(count==3) {
+        const auto a=poles[1]-poles[0], b=poles[2]-poles[1];
+        const bool straight=a.y*b.z==a.z*b.y && a.z*b.x==a.x*b.z &&
+                            a.x*b.y==a.y*b.x && a.x*b.x+a.y*b.y+a.z*b.z>=0;
+        if(straight)knots.Add(0.5);
+        else {
+            // Quadratic Bezier pole for interpolation at t = 1/2.
+            degree=2;
+            poles[1]=SmPoint3d(2*poles[1].x-(poles[0].x+poles[2].x)/2,
+                               2*poles[1].y-(poles[0].y+poles[2].y)/2,
+                               2*poles[1].z-(poles[0].z+poles[2].z)/2);
+        }
+    }
+    mult.Add(degree+1);
+    if(knots.GetSize()==2)mult.Add(1);
+    knots.Add(1.0);
+    mult.Add(degree+1);
+    return nativeResult<SmBSplineCurve>([&](SmBSplineCurve*& c){
+        return SmApiCreateCanonicalCurve(poles,knots,mult,nullptr,degree,SM_CF_UNSPECIFIED,c);
+    },"short bridge spline");
+}
 struct PolyDelete {void operator()(SmPolyBrep* p) const {if(p){p->SetOKBackPtrs(FALSE);delete p;}}};
 DbVec3 normal(SmPolyVertex* v,SmFace* face) {
     const auto& fs=v->GetFacesRef();const auto& ns=v->GetNormalsRef();
@@ -253,6 +295,30 @@ DbStatus dbrep_interpolate(const DbVec3* points,size_t count,DbCurve** out){if(o
     auto value=nativeResult<SmCurve>([&](SmCurve*& p){return SmApiCreateCurveInterpPoints(input,p);},"interpolating spline");auto result=std::make_unique<DbCurve>();result->value=std::move(value);*out=result.release();});}
 DbStatus dbrep_curve_interval(const DbCurve* c,DbInterval* out){if(out)*out={};return guarded([&]{require(out,"output is null");auto interval=nativeCurve(c)->GetNaturalInterval();*out={interval.GetMin(),interval.GetMax()};});}
 DbStatus dbrep_curve_point(const DbCurve* c,double t,DbVec3* out){if(out)*out={};return guarded([&]{require(out,"output is null");auto* p=nativeCurve(c);auto interval=p->GetNaturalInterval();require(validValue(t)&&t>=interval.GetMin()&&t<=interval.GetMax(),"curve parameter outside natural interval");SmPoint3d value;check(p->EvaluatePoint(t,value),"curve evaluate");*out=plain(value);});}
+DbStatus dbrep_bridge(const DbVec3* first,size_t first_count,const DbVec3* second,size_t second_count,DbBody** out) {
+    return produce(out,[&]{
+        auto a=bridgeProfile(first,first_count);
+        auto b=bridgeProfile(second,second_count);
+        SmTArray<SmBSplineCurve*> profiles;
+        profiles.Add(a.get());
+        profiles.Add(b.get());
+        check(SmApiMakeCurvesCompatible(profiles),"compatible bridge profiles");
+        auto surface=nativeResult<SmSurface>([&](SmSurface*& s){
+            return SmApiCreateRuledSurface(a.get(),b.get(),s);
+        },"ruled surface");
+        require(surface!=nullptr,"empty bridge surface");
+        double area=0;
+        check(surface->Area(surface->GetNaturalUVDomain(),1e-4,area),"bridge surface area");
+        require(std::isfinite(area) && area>0,"bridge profiles enclose no surface area");
+        auto sheet=std::unique_ptr<SmBrep>(new (*SmApiGetOrCreateContext()) SmBrep());
+        SmFace* face=nullptr;
+        auto status=sheet->CreateFaceFromSurface(surface.get(),surface->GetNaturalUVDomain(),face);
+        if(surface->GetOwner())surface.release();
+        check(status,"bridge face");
+        require(face && !surface,"could not attach bridge face");
+        return sheet;
+    });
+}
 DbStatus dbrep_linear_sweep(const DbCurve* const* curves,size_t count,DbVec3 dir,double distance,int32_t cap,DbBody** out){return produce(out,[&]{auto input=profile(curves,count);direction(dir);positive(distance);flag(cap);
     return create([&](SmBrep*& p){return SmApiCreateLinearSweep(input,native(dir),distance,cap,p);},"linear sweep");});}
 DbStatus dbrep_revolve(const DbCurve* const* curves,size_t count,DbVec3 origin,DbVec3 axis,double degrees,int32_t cap,DbBody** out){return produce(out,[&]{auto input=profile(curves,count);point(origin);direction(axis);require(validValue(degrees)&&std::abs(degrees)>1e-12&&std::abs(degrees)<=360,"invalid revolution angle");flag(cap);

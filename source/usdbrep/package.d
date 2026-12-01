@@ -102,6 +102,12 @@ struct Body {
     void writeSmb(string filename,bool ascii=true) const {
         pathCheck(filename);check(dbrep_write_smb(handle_,filename.toStringz,ascii));
     }
+    /// Bridge two open spline profiles. Correspondence follows array order.
+    static Body bridge(scope const(Vec3)[] first,scope const(Vec3)[] second) {
+        DbBody* result;
+        check(dbrep_bridge(first.ptr,first.length,second.ptr,second.length,&result));
+        return Body(result);
+    }
     static Body extrude(scope const(Curve)[] curves,Vec3 direction,double distance,bool cap=true) {
         auto handles=curveHandles(curves);DbBody* p;
         check(dbrep_linear_sweep(handles.ptr,handles.length,direction,distance,cap,&p));return Body(p);

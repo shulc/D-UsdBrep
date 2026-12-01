@@ -131,6 +131,10 @@ DbStatus dbrep_circle(DbVec3 center, double radius, DbCurve** out);
 DbStatus dbrep_interpolate(const DbVec3* points, size_t count, DbCurve** out);
 DbStatus dbrep_curve_interval(const DbCurve* curve, DbInterval* out);
 DbStatus dbrep_curve_point(const DbCurve* curve, double parameter, DbVec3* out);
+/* Single ruled sheet through two ordered, open interpolating profiles.
+ * Sites are uniformly parameterized in the supplied direction. */
+DbStatus dbrep_bridge(const DbVec3* first, size_t first_count,
+                      const DbVec3* second, size_t second_count, DbBody** out);
 DbStatus dbrep_linear_sweep(const DbCurve* const* curves, size_t count, DbVec3 direction,
                            double distance, int32_t cap, DbBody** out);
 DbStatus dbrep_revolve(const DbCurve* const* curves, size_t count, DbVec3 origin,

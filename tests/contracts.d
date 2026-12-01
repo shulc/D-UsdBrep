@@ -18,6 +18,15 @@ void expectError(scope void delegate() operation) {
 }
 int main(){
     initialize();enforce(abiVersion()==1&&upstreamCommit().length==40);
+    Vec3[2] first=[Vec3(0,0,0),Vec3(2,0,0)];
+    Vec3[3] second=[Vec3(0,1,0),Vec3(1,1,1),Vec3(2,1,0)];
+    auto bridge=Body.bridge(first,second);
+    enforce(bridge.counts().faces==1 && bridge.counts().edges==4);
+    near(bridge.closestPoint(second[1]).distance,0);
+    near(bridge.closestPoint(Vec3(1,0.5,0.5)).distance,0);
+    expectError({auto invalid=Body.bridge(first[0..1],second);});
+    expectError({auto invalid=Body.bridge(second,second);});
+    expectError({auto invalid=Body.bridge(first,[Vec3(3,0,0),Vec3(4,0,0)]);});
     auto box=Body.box(Vec3(0,0,0),Vec3(10,10,10));
     auto counts=box.counts();enforce(counts.vertices==8&&counts.edges==12&&counts.faces==6);
     near(box.volume(),1000);near(box.area(),600);enforce(box.isManifold());
