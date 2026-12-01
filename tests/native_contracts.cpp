@@ -169,6 +169,27 @@ void checkBoxRoundEdit(unsigned count) {
         }
         EXPECT(rounds==edges.size());
     }
+    if(count==12){
+        for(double top:{.24,.15}){
+            std::vector<uint32_t> faces;std::vector<double> radii;
+            for(uint32_t f=0;f<26;++f){
+                double r;DbVec3 n;
+                if(dbrep_box_round_info(loaded.p,f,&r,&n)==DB_OK&&n.z<-.5){
+                    faces.push_back(f);radii.push_back(top);
+                }
+            }
+            EXPECT(faces.size()==4);BodyOwner edited;
+            OK(dbrep_resize_box_rounds(loaded.p,faces.data(),radii.data(),faces.size(),&edited.p));
+            OK(dbrep_write_smb(edited.p,path,1));dbrep_body_destroy(loaded.p);loaded.p=nullptr;
+            OK(dbrep_read_smb(path,1,&loaded.p));
+            unsigned strips=0;
+            for(uint32_t f=0;f<26;++f){
+                double r;DbVec3 n;
+                if(dbrep_box_round_info(loaded.p,f,&r,&n)==DB_OK){++strips;EXPECT(near(r,n.z<-.5?top:.2));}
+            }
+            EXPECT(strips==12);
+        }
+    }
     std::remove(path);
 }
 

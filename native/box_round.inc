@@ -165,11 +165,19 @@ void checkCornerSeams(const BoxRounds& box,double tolerance) {
     }
 }
 
-std::unique_ptr<SmBrep> resizedBoxRound(const DbBody* src,uint32_t face,double radius) {
-    positive(radius);body(src);require(face<src->faces.GetSize(),"invalid face index");
-    auto plan=inspectBoxRounds(body(src));const auto key=plan.roles.at(src->faces[face]);
-    require(plan.radii.count(key),"select a circular box round");
-    auto wanted=plan.radii;wanted[key]=radius;
+std::unique_ptr<SmBrep> resizedBoxRounds(const DbBody* src,const uint32_t* faces,const double* targets,size_t count) {
+    body(src);
+    require(count&&count<=12&&faces&&targets,"expected one to twelve box rounds");
+    auto plan=inspectBoxRounds(body(src));
+    auto wanted=plan.radii;
+    std::set<Supports> selected;
+    for(size_t i=0;i<count;++i){
+        positive(targets[i]);
+        require(faces[i]<src->faces.GetSize(),"invalid face index");
+        const auto key=plan.roles.at(src->faces[faces[i]]);
+        require(wanted.count(key)&&selected.insert(key).second,"select distinct circular box rounds");
+        wanted[key]=targets[i];
+    }
     // Preserve equality across SMB round trips. Machine-level noise between
     // equal radii can select a different three-edge corner solution.
     for(auto i=wanted.begin();i!=wanted.end();++i)
@@ -229,5 +237,9 @@ extern "C" DbStatus dbrep_box_round_info(const DbBody* b,uint32_t ordinal,double
     });
 }
 extern "C" DbStatus dbrep_resize_box_round(const DbBody* b,uint32_t face,double radius,DbBody** out) {
-    return produce(out,[&]{return resizedBoxRound(b,face,radius);});
+    return dbrep_resize_box_rounds(b,&face,&radius,1,out);
+}
+
+extern "C" DbStatus dbrep_resize_box_rounds(const DbBody* b,const uint32_t* faces,const double* radii,size_t count,DbBody** out) {
+    return produce(out,[&]{return resizedBoxRounds(b,faces,radii,count);});
 }

@@ -91,6 +91,10 @@ struct Body {
     Body resizedBoxRound(uint face,double radius) const {
         DbBody* p;check(dbrep_resize_box_round(handle_,face,radius,&p));return Body(p);
     }
+    Body resizedBoxRounds(scope const(uint)[] faces,scope const(double)[] radii) const {
+        if(faces.length!=radii.length)throw new Exception("Each box round requires a radius");
+        DbBody* p;check(dbrep_resize_box_rounds(handle_,faces.ptr,radii.ptr,faces.length,&p));return Body(p);
+    }
     DbVec3 planarFaceNormal(uint face) const {DbVec3 n;check(dbrep_planar_face_normal(handle_,face,&n));return n;}
     Body movedPlanarFace(uint face,double distance) const {
         DbBody* p;check(dbrep_move_planar_face(handle_,face,distance,&p));return Body(p);

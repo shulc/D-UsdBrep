@@ -78,6 +78,7 @@ extern(C) nothrow @nogc {
     DbStatus dbrep_move_planar_face(const(DbBody)*,uint,double,DbBody**);
     DbStatus dbrep_box_round_info(const(DbBody)*,uint,double*,DbVec3*);
     DbStatus dbrep_resize_box_round(const(DbBody)*,uint,double,DbBody**);
+    DbStatus dbrep_resize_box_rounds(const(DbBody)*,const(uint)*,const(double)*,size_t,DbBody**);
     DbStatus dbrep_fillet(const(DbBody)*,const(uint)*,size_t,double,int,int,DbBody**);
     DbStatus dbrep_fillet_all(const(DbBody)*,double,DbBody**);
     DbStatus dbrep_chamfer_all(const(DbBody)*,double,DbBody**);

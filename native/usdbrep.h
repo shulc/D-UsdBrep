@@ -121,6 +121,7 @@ DbStatus dbrep_move_planar_face(const DbBody*,uint32_t face,double distance,DbBo
  * corresponding edges/vertices retain theirs, ambiguous or new ones get zero. */
 DbStatus dbrep_box_round_info(const DbBody*,uint32_t,double* radius,DbVec3* direction);
 DbStatus dbrep_resize_box_round(const DbBody*,uint32_t,double radius,DbBody** out);
+DbStatus dbrep_resize_box_rounds(const DbBody*,const uint32_t* faces,const double* radii,size_t count,DbBody** out);
 DbStatus dbrep_fillet(const DbBody* body, const uint32_t* edges, size_t count,
                      double radius, int32_t profile, int32_t continuity, DbBody** out);
 DbStatus dbrep_fillet_all(const DbBody* body, double radius, DbBody** out);
