@@ -12,6 +12,8 @@ extern "C" {
  * not already own a handle. Free only with the matching destroy function.
  * Never use a handle after destroy, or destroy it concurrently with another call.
  * Native crashes/abort cannot be caught: isolate untrusted jobs in processes. */
+typedef struct DbTopology DbTopology;
+typedef struct DbLabel { uint64_t first, second; } DbLabel;
 typedef struct DbBody DbBody;
 typedef struct DbCurve DbCurve;
 typedef struct DbMesh DbMesh;
@@ -40,6 +42,29 @@ typedef struct DbMeshView {
     const DbVec3* corner_normals;
 } DbMeshView;
 
+/* Index fields refer to this immutable snapshot. UINT32_MAX means no endpoint
+ * or no isolated loop vertex. A vertex-loop has no edge uses and carries its
+ * exact vertex index; other loops carry ordered uses. reversed=1 means the
+ * edge's trimmed interval is traversed max->min (SM_OT_OPPOSITE).
+ * Edge samples are display approximations. Per-edge budget is [5,65536], total
+ * budget is [per-edge,8000000]; failure returns no partial snapshot.
+ * Label value 123456789 is reserved by the native file codec and rejected. */
+typedef struct DbBoundaryVertex { DbLabel label; DbVec3 point; } DbBoundaryVertex;
+typedef struct DbBoundaryEdge {
+    DbLabel label;
+    uint32_t start_vertex, end_vertex, sample_first, sample_count, closed, seam, degenerate;
+} DbBoundaryEdge;
+typedef struct DbBoundaryFace { DbLabel label; uint32_t loop_first, loop_count; } DbBoundaryFace;
+typedef struct DbBoundaryLoop { uint32_t face, use_first, use_count, vertex; } DbBoundaryLoop;
+typedef struct DbBoundaryUse { uint32_t edge, reversed; } DbBoundaryUse;
+typedef struct DbTopologyView {
+    const DbBoundaryVertex* vertices; size_t vertex_count;
+    const DbBoundaryEdge* edges; size_t edge_count;
+    const DbBoundaryFace* faces; size_t face_count;
+    const DbBoundaryLoop* loops; size_t loop_count;
+    const DbBoundaryUse* uses; size_t use_count;
+    const DbVec3* samples; size_t sample_count;
+} DbTopologyView;
 typedef int32_t DbStatus;
 enum { DB_OK=0, DB_INVALID_ARGUMENT=1, DB_KERNEL_ERROR=2, DB_OUT_OF_MEMORY=3,
        DB_EXCEPTION=4, DB_UNSUPPORTED=5 };
@@ -48,6 +73,16 @@ enum { DB_LINEAR=0, DB_CIRCULAR=1, DB_BLEND=2 };
 /* Errors are thread-local, valid until the next status-returning call on that
  * thread. destroy preserves diagnostics. kernel_status is 0 for bridge errors;
  * upstream success is SM_SUCCESS=1000, normalized to DB_OK here. */
+/* Component labels occupy the persistent SMLib user-index pair. This call
+ * requires complete caller-provided tables, changes only a deep copy, and does
+ * not reserve or overwrite fields on the input. Preserve foreign labels before
+ * applying a private namespace; IDs have no meaning outside their source body.
+ * Topology views own their records and trimmed-edge samples independently of
+ * the source body. Local indices are not persistent labels. */
+DbStatus dbrep_with_component_labels(const DbBody*,const DbLabel*,size_t,const DbLabel*,size_t,const DbLabel*,size_t,DbBody**);
+DbStatus dbrep_topology(const DbBody*,double,size_t,size_t,DbTopology**);
+DbStatus dbrep_topology_view(const DbTopology*,DbTopologyView*);
+void dbrep_topology_destroy(DbTopology*);
 uint32_t dbrep_abi_version(void);
 const char* dbrep_upstream_commit(void);
 const char* dbrep_last_error(void);

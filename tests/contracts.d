@@ -86,6 +86,19 @@ int main(){
     try {auto invalid=box.filleted(selected,1e-8);enforce(false);}
     catch(BrepException e){enforce(e.status==DB_KERNEL_ERROR&&e.kernelStatus!=0&&e.msg.canFind("fillet"));}
     near(box.volume(),1000);
+
+    auto boundary=box.topology(.01);auto boundaryArrays=boundary.arrays();
+    enforce(boundaryArrays.vertices.length==8&&boundaryArrays.edges.length==12&&boundaryArrays.faces.length==6);
+    auto labelsV=new ComponentLabel[8],labelsE=new ComponentLabel[12],labelsF=new ComponentLabel[6];
+    foreach(i,ref v;labelsV)v=ComponentLabel(100+i,34567);
+    foreach(i,ref v;labelsE)v=ComponentLabel(200+i,34567);
+    foreach(i,ref v;labelsF)v=ComponentLabel(300+i,34567);
+    auto labeled=box.withComponentLabels(labelsV,labelsE,labelsF);auto labeledTopology=labeled.topology(.02);auto labeledArrays=labeledTopology.arrays();
+    labeled.close();labeledTopology.close();enforce(!labeledTopology.valid());
+    foreach(v;labeledArrays.vertices)enforce(v.label.second==34567&&v.label.first>=100&&v.label.first<108);
+    foreach(v;boundaryArrays.vertices)enforce(v.label.first==0&&v.label.second==0);
+    expectError({auto invalid=box.withComponentLabels(labelsV[0..1],labelsE,labelsF);});
+    expectError({auto invalid=box.topology(-1);});
     writeln("D contracts: passed");
     return 0;
 }

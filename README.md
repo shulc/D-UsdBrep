@@ -84,6 +84,7 @@ model units. Tessellation chord height is an absolute distance in those units.
   profiles for selected-edge fillets. A linear profile is not synonymous with
   the native constant-distance chamfer solver.
 - Shell and offset, including the native extended-offset option.
+- Boundary topology snapshots: persistent caller labels, exact vertex positions, edge endpoint references, ordered face-loop uses, seam/closed flags, and bounded trimmed-edge sampling. Labels are preserved by SMB; local array ordinals are not persistent IDs.
 - Queries: topology counts, vertex positions, edge endpoints/length, manifold
   classification, volume, surface area, bounds and closest point.
 - Curves: line segment, XY circle, interpolating cubic spline, parameter domain
@@ -180,3 +181,22 @@ Wrapper code is Apache-2.0. USD BRep is Copyright (c) 2020-2026 NVIDIA CORPORATI
 & AFFILIATES, Apache-2.0. See `LICENSE` and `THIRD_PARTY_NOTICES.md`. Upstream
 tooling is not used or redistributed by this build. No artifacts or upstream
 source files should be added to a wrapper release commit.
+
+## Boundary topology snapshots
+
+`Body.topology(chordHeight)` returns an owned, noncopyable `BoundaryTopology`.
+Its `arrays()` method copies records and sampled edge paths into D memory.
+Sampling stays in each edge's trimmed interval, including closed edges; budgets
+are explicit and a partial result is never returned. Face loops retain oriented
+edge-use multiplicity, including seams. Sampling is for display, not a certified
+curve approximation or a geometric validity proof.
+
+`Body.withComponentLabels(vertices, edges, faces)` stamps complete label tables on
+a deep copy using the existing source-to-copy map. It does not change the input.
+Labels occupy SMLib's persistent user-index pair; the reserved value 123456789
+is rejected because the native file codec normalizes that sentinel to zero. They are caller-owned fields:
+an application must preserve foreign values before claiming a private namespace.
+The wrapper does not invent global IDs or infer correspondence across modeling
+operations. `DbTopologyView` exposes local indices separately from persistent
+labels. Source faces returned by tessellation are local face indices into this
+snapshot; resolve their labels explicitly before storing component references.

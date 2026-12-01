@@ -83,5 +83,45 @@ int main(){
             DbBody* error=nullptr;EXPECT(dbrep_sphere({0,0,0},-1,&error)==DB_INVALID_ARGUMENT);EXPECT(!error);EXPECT(std::strstr(dbrep_last_error(),"positive"));}
     });
     for(auto& t:threads)t.join();
+
+    {BodyOwner sphere;OK(dbrep_sphere({0,0,0},1,&sphere.p));DbTopology* topo=nullptr;OK(dbrep_topology(sphere.p,.001,4096,100000,&topo));dbrep_topology_destroy(topo);}
+    // Persistent caller labels survive the native file ABI; a snapshot never
+    // borrows the body, and closed/seam edges retain their real sampled paths.
+    BodyOwner cylinder;OK(dbrep_cylinder({0,0,0},2,3,&cylinder.p));DbTopology* topology=nullptr;
+    OK(dbrep_topology(cylinder.p,.01,4096,100000,&topology));DbTopologyView boundary{};OK(dbrep_topology_view(topology,&boundary));
+    EXPECT(boundary.vertex_count==2&&boundary.edge_count==3&&boundary.face_count==3);
+    std::vector<DbLabel> vertexLabels(boundary.vertex_count),edgeLabels(boundary.edge_count),faceLabels(boundary.face_count);
+    for(size_t i=0;i<vertexLabels.size();++i)vertexLabels[i]={(uint64_t{1}<<40)+100+i,34567};
+    for(size_t i=0;i<edgeLabels.size();++i)edgeLabels[i]={200+i,34567};
+    for(size_t i=0;i<faceLabels.size();++i)faceLabels[i]={300+i,34567};
+    bool closed=false,seam=false;for(size_t i=0;i<boundary.edge_count;++i){const auto& edge=boundary.edges[i];closed|=edge.closed;seam|=edge.seam;
+        EXPECT(edge.start_vertex<boundary.vertex_count&&edge.end_vertex<boundary.vertex_count);
+        if(edge.closed){EXPECT(edge.sample_count>8);const auto a=boundary.samples[edge.sample_first],b=boundary.samples[edge.sample_first+edge.sample_count-1];EXPECT(near(a.x,b.x)&&near(a.y,b.y)&&near(a.z,b.z));}
+    }EXPECT(closed&&seam);dbrep_topology_destroy(topology);topology=nullptr;
+    {auto invalidLabels=vertexLabels;invalidLabels[0].first=123456789;DbBody* invalid=reinterpret_cast<DbBody*>(1);
+        EXPECT(dbrep_with_component_labels(cylinder.p,invalidLabels.data(),invalidLabels.size(),edgeLabels.data(),edgeLabels.size(),faceLabels.data(),faceLabels.size(),&invalid)==DB_INVALID_ARGUMENT);EXPECT(!invalid);}
+    BodyOwner labeled;OK(dbrep_with_component_labels(cylinder.p,vertexLabels.data(),vertexLabels.size(),edgeLabels.data(),edgeLabels.size(),faceLabels.data(),faceLabels.size(),&labeled.p));
+    const char* topologyPath="topology-roundtrip.smb";OK(dbrep_write_smb(labeled.p,topologyPath,1));BodyOwner restored;OK(dbrep_read_smb(topologyPath,1,&restored.p));std::remove(topologyPath);
+    OK(dbrep_topology(restored.p,.005,4096,100000,&topology));OK(dbrep_topology_view(topology,&boundary));
+    dbrep_body_destroy(restored.p);restored.p=nullptr;
+    for(size_t i=0;i<boundary.vertex_count;++i){EXPECT(boundary.vertices[i].label.second==34567);EXPECT(boundary.vertices[i].label.first>=(uint64_t{1}<<40)+100&&boundary.vertices[i].label.first<(uint64_t{1}<<40)+102);}
+    for(size_t i=0;i<boundary.edge_count;++i){EXPECT(boundary.edges[i].label.second==34567);EXPECT(boundary.edges[i].label.first>=200&&boundary.edges[i].label.first<203);}
+    for(size_t i=0;i<boundary.face_count;++i){EXPECT(boundary.faces[i].label.second==34567);EXPECT(boundary.faces[i].label.first>=300&&boundary.faces[i].label.first<303);}
+    for(size_t i=0;i<boundary.loop_count;++i){const auto& loop=boundary.loops[i];EXPECT(loop.face<boundary.face_count&&loop.use_first+loop.use_count<=boundary.use_count);}
+    for(size_t i=0;i<boundary.use_count;++i)EXPECT(boundary.uses[i].edge<boundary.edge_count);
+    for(size_t i=0;i<boundary.loop_count;++i){const auto& loop=boundary.loops[i];
+        for(size_t j=0;j<loop.use_count;++j){const auto& current=boundary.uses[loop.use_first+j];const auto& next=boundary.uses[loop.use_first+(j+1)%loop.use_count];
+            const auto& a=boundary.edges[current.edge];const auto& c=boundary.edges[next.edge];
+            const auto end=current.reversed?a.start_vertex:a.end_vertex;const auto start=next.reversed?c.end_vertex:c.start_vertex;
+            EXPECT(end==start);
+        }
+    }
+
+    dbrep_topology_destroy(topology);topology=nullptr;
+    OK(dbrep_topology(cylinder.p,.01,4096,100000,&topology));OK(dbrep_topology_view(topology,&boundary));
+    for(size_t i=0;i<boundary.vertex_count;++i)EXPECT(boundary.vertices[i].label.first==0&&boundary.vertices[i].label.second==0);
+    dbrep_topology_destroy(topology);topology=reinterpret_cast<DbTopology*>(1);
+    EXPECT(dbrep_topology(cylinder.p,.000001,5,5,&topology)==DB_INVALID_ARGUMENT);EXPECT(!topology);
+    EXPECT(dbrep_topology(cylinder.p,-1,4096,100000,&topology)==DB_INVALID_ARGUMENT);EXPECT(!topology);
     std::puts("native contracts: passed");
 }

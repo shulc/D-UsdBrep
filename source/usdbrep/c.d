@@ -28,6 +28,21 @@ struct DbMeshView {
     size_t face_count;
     const(DbVec3)* corner_normals;
 }
+struct DbTopology;
+struct DbLabel { ulong first,second; }
+struct DbBoundaryVertex { DbLabel label;DbVec3 point; }
+struct DbBoundaryEdge { DbLabel label;uint start_vertex,end_vertex,sample_first,sample_count,closed,seam,degenerate; }
+struct DbBoundaryFace { DbLabel label;uint loop_first,loop_count; }
+struct DbBoundaryLoop { uint face,use_first,use_count,vertex; }
+struct DbBoundaryUse { uint edge,reversed; }
+struct DbTopologyView {
+    const(DbBoundaryVertex)* vertices;size_t vertex_count;
+    const(DbBoundaryEdge)* edges;size_t edge_count;
+    const(DbBoundaryFace)* faces;size_t face_count;
+    const(DbBoundaryLoop)* loops;size_t loop_count;
+    const(DbBoundaryUse)* uses;size_t use_count;
+    const(DbVec3)* samples;size_t sample_count;
+}
 alias DbStatus=int;
 enum : DbStatus { DB_OK=0, DB_INVALID_ARGUMENT=1, DB_KERNEL_ERROR=2,
     DB_OUT_OF_MEMORY=3, DB_EXCEPTION=4, DB_UNSUPPORTED=5 }
@@ -35,6 +50,10 @@ enum : int { DB_UNION=0, DB_DIFFERENCE=1, DB_INTERSECTION=2 }
 enum : int { DB_LINEAR=0, DB_CIRCULAR=1, DB_BLEND=2 }
 
 extern(C) nothrow @nogc {
+    DbStatus dbrep_with_component_labels(const(DbBody)*,const(DbLabel)*,size_t,const(DbLabel)*,size_t,const(DbLabel)*,size_t,DbBody**);
+    DbStatus dbrep_topology(const(DbBody)*,double,size_t,size_t,DbTopology**);
+    DbStatus dbrep_topology_view(const(DbTopology)*,DbTopologyView*);
+    void dbrep_topology_destroy(DbTopology*);
     uint dbrep_abi_version();
     const(char)* dbrep_upstream_commit();
     const(char)* dbrep_last_error();

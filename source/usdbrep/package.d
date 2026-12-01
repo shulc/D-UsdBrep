@@ -8,6 +8,7 @@ public alias Vec3=DbVec3;
 public alias Bounds=DbBounds;
 public alias TopologyCounts=DbCounts;
 public alias EdgeInfo=DbEdgeInfo;
+public alias ComponentLabel=DbLabel;
 public alias ClosestPoint=DbClosest;
 public alias Interval=DbInterval;
 public alias TessellationOptions=DbTessellation;
@@ -58,6 +59,12 @@ struct Body {
     }
     static Body torus(Vec3 center,double majorRadius,double minorRadius) {
         DbBody* p;check(dbrep_torus(center,majorRadius,minorRadius,&p));return Body(p);
+    }
+    Body withComponentLabels(scope const(ComponentLabel)[] vertices,scope const(ComponentLabel)[] edges,scope const(ComponentLabel)[] faces) const {
+        DbBody* p;check(dbrep_with_component_labels(handle_,vertices.ptr,vertices.length,edges.ptr,edges.length,faces.ptr,faces.length,&p));return Body(p);
+    }
+    BoundaryTopology topology(double chordHeight,size_t perEdgeLimit=4096,size_t totalLimit=1_000_000) const {
+        DbTopology* p;check(dbrep_topology(handle_,chordHeight,perEdgeLimit,totalLimit,&p));return BoundaryTopology(p);
     }
     Body clone() const {DbBody* p;check(dbrep_body_copy(handle_,&p));return Body(p);}
     Body booleanWith(scope const ref Body other,BooleanOperation operation) const {
@@ -156,3 +163,26 @@ private void pathCheck(string path) {
 static assert(!__traits(compiles, {Body a;Body b=a;}));
 static assert(!__traits(compiles, {Curve a;Curve b=a;}));
 static assert(!__traits(compiles, {Mesh a;Mesh b=a;}));
+
+struct BoundaryArrays {
+    DbBoundaryVertex[] vertices;
+    DbBoundaryEdge[] edges;
+    DbBoundaryFace[] faces;
+    DbBoundaryLoop[] loops;
+    DbBoundaryUse[] uses;
+    Vec3[] samples;
+}
+struct BoundaryTopology {
+    private DbTopology* handle_;
+    @disable this(this);
+    private this(DbTopology* p) nothrow @nogc {handle_=p;}
+    ~this() nothrow @nogc {close();}
+    void close() nothrow @nogc {dbrep_topology_destroy(handle_);handle_=null;}
+    bool valid() const nothrow @nogc {return handle_ !is null;}
+    BoundaryArrays arrays() const {
+        DbTopologyView v;check(dbrep_topology_view(handle_,&v));
+        return BoundaryArrays(v.vertices[0..v.vertex_count].dup,v.edges[0..v.edge_count].dup,v.faces[0..v.face_count].dup,
+            v.loops[0..v.loop_count].dup,v.uses[0..v.use_count].dup,v.samples[0..v.sample_count].dup);
+    }
+}
+static assert(!__traits(compiles, {BoundaryTopology a;BoundaryTopology b=a;}));

@@ -5,6 +5,10 @@
 #include <SmLine.h>
 #include <SmBSplineCurve.h>
 #include <SmCopyBrepMap.h>
+#include <SmLoop.h>
+#include <SmEdgeuse.h>
+#include <SmLoopuse.h>
+#include <SmVertexuse.h>
 #include <SmApiGeneral.h>
 #include <SmApiPrimitives.h>
 #include <SmApiBrep.h>
@@ -36,6 +40,15 @@ struct DbCurve { std::unique_ptr<SmCurve> value; };
 struct DbMesh {
     std::vector<DbVec3> points, normals;
     std::vector<uint32_t> indices, sizes, sources;
+};
+
+struct DbTopology {
+    std::vector<DbBoundaryVertex> vertices;
+    std::vector<DbBoundaryEdge> edges;
+    std::vector<DbBoundaryFace> faces;
+    std::vector<DbBoundaryLoop> loops;
+    std::vector<DbBoundaryUse> uses;
+    std::vector<DbVec3> samples;
 };
 
 namespace {
@@ -247,4 +260,85 @@ DbStatus dbrep_revolve(const DbCurve* const* curves,size_t count,DbVec3 origin,D
 DbStatus dbrep_read_smb(const char* path,int32_t ascii,DbBody** out){return produce(out,[&]{require(path&&*path,"filename is empty");flag(ascii);
     return create([&](SmBrep*& p){return SmApiReadBrepFromFile(path,ascii,TRUE,p);},"read SMB");});}
 DbStatus dbrep_write_smb(const DbBody* b,const char* path,int32_t ascii){return guarded([&]{require(path&&*path,"filename is empty");flag(ascii);check(SmApiWriteBrepToFile(body(b),path,ascii),"write SMB");});}
+// Read-only detached boundary records. Index fields are local to this view;
+// user indices are persistent caller-owned labels, not guessed identities.
+DbStatus dbrep_with_component_labels(const DbBody* b,const DbLabel* vertices,size_t nv,
+        const DbLabel* edges,size_t ne,const DbLabel* faces,size_t nf,DbBody** out) {
+    return produce(out,[&]{
+        body(b);require(nv==b->vertices.GetSize()&&ne==b->edges.GetSize()&&nf==b->faces.GetSize(),"component label coverage mismatch");
+        require((!nv||vertices)&&(!ne||edges)&&(!nf||faces),"component labels are null");
+        SmCopyBrepMap copies;auto result=copy(b,&copies);
+        auto stamp=[&](SmTopology* source,DbLabel label){
+            require(label.first!=123456789&&label.second!=123456789,"reserved component label value");
+            require(label.first<=std::numeric_limits<ULONG>::max()&&label.second<=std::numeric_limits<ULONG>::max(),"component label overflow");
+            auto* target=mapped(copies,source);require(target,"missing copied topology");
+            target->SetUserIndex1(static_cast<ULONG>(label.first));target->SetUserIndex2(static_cast<ULONG>(label.second));
+        };
+        for(size_t i=0;i<nv;++i)stamp(b->vertices[static_cast<ULONG>(i)],vertices[i]);
+        for(size_t i=0;i<ne;++i)stamp(b->edges[static_cast<ULONG>(i)],edges[i]);
+        for(size_t i=0;i<nf;++i)stamp(b->faces[static_cast<ULONG>(i)],faces[i]);
+        return result;
+    });
+}
+void dbrep_topology_destroy(DbTopology* t){if(t){std::lock_guard<std::mutex> lock(kernel_mutex);delete t;}}
+DbStatus dbrep_topology_view(const DbTopology* t,DbTopologyView* out){if(out)*out={};return guarded([&]{
+    require(t&&out,"topology or output is null");
+    *out={t->vertices.data(),t->vertices.size(),t->edges.data(),t->edges.size(),t->faces.data(),t->faces.size(),
+        t->loops.data(),t->loops.size(),t->uses.data(),t->uses.size(),t->samples.data(),t->samples.size()};
+});}
+DbStatus dbrep_topology(const DbBody* b,double chord,size_t per_edge_limit,size_t total_limit,DbTopology** out){if(out)*out=nullptr;return guarded([&]{
+    body(b);require(out,"output slot is null");positive(chord);
+    require(b->vertices.GetSize()<=UINT32_MAX&&b->edges.GetSize()<=UINT32_MAX&&b->faces.GetSize()<=UINT32_MAX,"boundary index capacity exceeded");
+    require(per_edge_limit>=5&&per_edge_limit<=65536&&total_limit>=per_edge_limit&&total_limit<=8'000'000,"invalid edge sampling budget");
+    auto t=std::make_unique<DbTopology>();
+    std::unordered_map<const SmVertex*,uint32_t> vertex_indices;
+    std::unordered_map<const SmEdge*,uint32_t> edge_indices;
+    auto label=[](SmTopology* p){return DbLabel{p->GetUserIndex1(),p->GetUserIndex2()};};
+    for(ULONG i=0;i<b->vertices.GetSize();++i){SmPoint3d p;check(SmApiVertexGetPoint(b->vertices[i],p),"vertex point");point(plain(p));
+        vertex_indices.emplace(b->vertices[i],i);t->vertices.push_back({label(b->vertices[i]),plain(p)});}
+    auto vertex_id=[&](const SmVertex* p){if(!p)return UINT32_MAX;auto found=vertex_indices.find(p);require(found!=vertex_indices.end(),"edge references unknown vertex");return found->second;};
+    for(ULONG i=0;i<b->edges.GetSize();++i){auto* edge=b->edges[i];edge_indices.emplace(edge,i);
+        DbBoundaryEdge row{};row.label=label(edge);row.start_vertex=vertex_id(edge->GetStartVertex());row.end_vertex=vertex_id(edge->GetEndVertex());
+        row.closed=edge->IsClosed()?1u:0u;row.seam=edge->IsSeam()?1u:0u;row.sample_first=static_cast<uint32_t>(t->samples.size());
+        auto* curve=edge->GetCurve();const auto interval=edge->GetInterval();const double lo=interval.GetMin(),hi=interval.GetMax();
+        require(validValue(lo)&&validValue(hi)&&lo<=hi,"invalid trimmed edge interval");
+        auto add=[&](DbVec3 p){require(t->samples.size()<total_limit&&t->samples.size()-row.sample_first<per_edge_limit,"edge sampling budget exceeded");t->samples.push_back(p);};
+        if(!curve||lo==hi){row.degenerate=1;if(row.start_vertex!=UINT32_MAX)add(t->vertices[row.start_vertex].point);}
+        else {
+            auto eval=[&](double u){SmPoint3d p;check(curve->EvaluatePoint(u,p),"trimmed edge evaluate");point(plain(p));return plain(p);};
+            auto square=[](DbVec3 a,DbVec3 c){const auto x=a.x-c.x,y=a.y-c.y,z=a.z-c.z;return x*x+y*y+z*z;};
+            auto deviation=[&](DbVec3 a,DbVec3 c,DbVec3 p){const double d=square(a,c);double v=d?((p.x-a.x)*(c.x-a.x)+(p.y-a.y)*(c.y-a.y)+(p.z-a.z)*(c.z-a.z))/d:0;v=std::clamp(v,0.,1.);return square(p,{a.x+v*(c.x-a.x),a.y+v*(c.y-a.y),a.z+v*(c.z-a.z)});};
+            const double tolerance=chord*chord;
+            auto split=[&](auto&& self,double a,DbVec3 pa,double c,DbVec3 pc,unsigned depth)->void{
+                const double middle=a+(c-a)*.5;const auto pm=eval(middle);
+                const double q1=a+(c-a)*.25,q3=a+(c-a)*.75;
+                const auto p1=eval(q1),p3=eval(q3);
+                if(deviation(pa,pc,pm)<=tolerance&&deviation(pa,pc,p1)<=tolerance&&deviation(pa,pc,p3)<=tolerance){add(pc);return;}
+                require(depth<20&&middle>a&&middle<c,"trimmed edge sampling did not converge");
+                self(self,a,pa,middle,pm,depth+1);self(self,middle,pm,c,pc,depth+1);
+            };
+            auto p=eval(lo);add(p);
+            for(unsigned k=0;k<4;++k){const double a=lo+(hi-lo)*(k/4.),c=k==3?hi:lo+(hi-lo)*((k+1)/4.);const auto q=eval(c);split(split,a,p,c,q,0);p=q;}
+        }
+        row.sample_count=static_cast<uint32_t>(t->samples.size()-row.sample_first);t->edges.push_back(row);
+    }
+    for(ULONG f=0;f<b->faces.GetSize();++f){auto* face=b->faces[f];DbBoundaryFace row{};row.label=label(face);row.loop_first=static_cast<uint32_t>(t->loops.size());
+        SmTArray<SmLoop*> loops;face->GetLoops(loops);
+        for(ULONG l=0;l<loops.GetSize();++l){DbBoundaryLoop loop{};loop.face=f;loop.vertex=UINT32_MAX;loop.use_first=static_cast<uint32_t>(t->uses.size());
+            auto* lu=loops[l]->GetLoopuse();
+            if(lu->IsVertexLoopuse()){auto* vu=lu->GetVertexuse();require(vu,"vertex loop has no vertex use");loop.vertex=vertex_id(vu->GetVertex());}
+            SmTArray<SmEdgeuse*> uses;loops[l]->GetEdgeuses(uses);
+            for(ULONG u=0;u<uses.GetSize();++u){auto* use=uses[u];auto found=edge_indices.find(use->GetEdge());
+                require(found!=edge_indices.end(),"face loop references unknown edge");
+                require(t->uses.size()<8'000'000,"face loop budget exceeded");
+                const auto orientation=use->GetOrientation();require(orientation==SM_OT_SAME||orientation==SM_OT_OPPOSITE,"unknown edge-use orientation");
+                t->uses.push_back({found->second,orientation==SM_OT_OPPOSITE?1u:0u});
+            }
+            require(t->loops.size()<8'000'000,"face loop budget exceeded");loop.use_count=static_cast<uint32_t>(t->uses.size()-loop.use_first);t->loops.push_back(loop);
+        }
+        row.loop_count=static_cast<uint32_t>(t->loops.size()-row.loop_first);t->faces.push_back(row);
+    }
+    *out=t.release();
+});}
+
 }
