@@ -18,6 +18,65 @@ struct BodyOwner {
 double volume(const DbBody* b){double v=0;OK(dbrep_volume(b,1e-6,&v));return v;}
 bool near(double a,double b,double tol=1e-5){return std::abs(a-b)<tol;}
 
+// Four side planes share the top ring. The quarter circles meet at mitres.
+void checkSideMoves(const DbBody* rounded,DbCounts counts) {
+    unsigned sides=0;
+    for(uint32_t f=0;f<counts.faces;++f) {
+        DbVec3 n;
+        if(dbrep_planar_face_normal(rounded,f,&n)!=DB_OK||std::abs(n.z)>.5)continue;
+        ++sides;
+        for(double d:{5.,-4.}) {
+            BodyOwner moved;OK(dbrep_move_planar_face(rounded,f,d,&moved.p));
+            DbBounds bounds;OK(dbrep_bounds(moved.p,1,&bounds));
+            EXPECT(near(bounds.min.x,std::min(n.x,0.)*d)&&near(bounds.max.x,40+std::max(n.x,0.)*d));
+            EXPECT(near(bounds.min.y,std::min(n.y,0.)*d)&&near(bounds.max.y,30+std::max(n.y,0.)*d));
+            EXPECT(near(bounds.min.z,0)&&near(bounds.max.z,20));
+            const double width=bounds.max.x-bounds.min.x,depth=bounds.max.y-bounds.min.y;
+            const double cx=bounds.min.x+width/2,cy=bounds.min.y+depth/2;
+            const double corner=3*(1-std::sqrt(.5));
+            for(double sign:{-1.,1.}) {
+                for(DbVec3 sample:std::vector<DbVec3>{{cx+sign*(width/2-corner),cy,20-corner},
+                                                      {cx,cy+sign*(depth/2-corner),20-corner},
+                                                      {cx+sign*(width/2-corner),cy+(depth/2-corner),20-corner}}) {
+                    DbClosest q;OK(dbrep_closest_point(moved.p,sample,&q));EXPECT(q.distance<1e-5);
+                }
+            }
+            int solid=0;OK(dbrep_is_manifold(moved.p,&solid));EXPECT(solid);
+            const double area=(std::abs(n.x)>.5?30.:40.)*20.-2*(1-std::acos(-1.)/4)*9.;
+            EXPECT(near(volume(moved.p)-volume(rounded),d*area,.01));
+        }
+    }
+    EXPECT(sides==4);
+    BodyOwner rotated;
+    OK(dbrep_rotate(rounded,{7,-4,150},{1,2,-3},27,&rotated.p));
+    unsigned rotatedSides=0;
+    for(uint32_t f=0;f<counts.faces;++f) {
+        DbVec3 n;
+        if(dbrep_planar_face_normal(rotated.p,f,&n)!=DB_OK||std::abs(n.z)>.5)continue;
+        BodyOwner moved;OK(dbrep_move_planar_face(rotated.p,f,-23,&moved.p));
+        int solid=0;OK(dbrep_is_manifold(moved.p,&solid));EXPECT(solid);
+        ++rotatedSides;
+    }
+    EXPECT(rotatedSides==4);
+
+    // Repeated expansion/contraction must also restore the underlying
+    // support domains; oversized untrimmed cylinders eventually lose precision.
+    BodyOwner current;
+    for(unsigned step=0;step<48;++step) {
+        auto* source=step?current.p:rounded;
+        uint32_t face=0;
+        for(;face<counts.faces;++face) {
+            DbVec3 n;
+            if(dbrep_planar_face_normal(source,face,&n)==DB_OK&&n.x>.99)break;
+        }
+        EXPECT(face<counts.faces);
+        DbBody* result=nullptr;
+        OK(dbrep_move_planar_face(source,face,step%2?-20.:20.,&result));
+        dbrep_body_destroy(current.p);current.p=result;
+    }
+    EXPECT(near(volume(current.p),volume(rounded),.01));
+}
+
 void checkFaceMove(unsigned selectedCount) {
     BodyOwner box,rounded;
     OK(dbrep_box({0,0,0},{40,30,20},&box.p));
@@ -46,6 +105,7 @@ void checkFaceMove(unsigned selectedCount) {
         if(selectedCount!=1)EXPECT(closest.distance<1e-5);
         int solid=0;OK(dbrep_is_manifold(moved.p,&solid));EXPECT(solid);
     }
+    if(selectedCount==4)checkSideMoves(rounded.p,counts);
     if(selectedCount==12) {
         // A non-axis-aligned imported solid and a second edit after file IO.
         std::vector<DbLabel> vertices(counts.vertices),edges(counts.edges),faces(counts.faces);

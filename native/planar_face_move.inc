@@ -8,6 +8,37 @@ struct FaceBands {
     std::vector<unsigned> band;
 };
 
+// A rational tensor-product extrusion has matching weights on the two
+// rows and one common translation between corresponding poles. A finite
+// cylindrical support with perpendicular ends also has constant row heights.
+bool extrusionSpan(SmSurface* surface,const SmVector3d& axis,SmExtent1d* span=nullptr) {
+    auto* spline=dynamic_cast<SmBSplineSurface*>(surface);
+    if(!spline)return false;
+    for(auto dir:{SM_SP_U,SM_SP_V}) {
+        auto other=dir==SM_SP_U?SM_SP_V:SM_SP_U;
+        if(spline->GetDegree(dir)!=1||spline->GetNumberControlPoints(dir)!=2)continue;
+        bool straight=true;
+        SmVector3d first;
+        double start=0;
+        for(ULONG i=0;i<spline->GetNumberControlPoints(other);++i) {
+            SmPoint3d a,b;
+            double wa,wb;
+            check(spline->GetControlPoint(SM_CP_EUCLIDIAN_RATIONAL,dir==SM_SP_U?0:i,dir==SM_SP_U?i:0,a,wa),"wall pole");
+            check(spline->GetControlPoint(SM_CP_EUCLIDIAN_RATIONAL,dir==SM_SP_U?1:i,dir==SM_SP_U?i:1,b,wb),"wall pole");
+            auto delta=b-a;
+            if(!i){first=delta;start=a.Dot(axis);}
+            if(span&&std::abs(a.Dot(axis)-start)>faceTolerance)straight=false;
+            straight &= (delta*axis).Length()<faceTolerance && (delta-first).Length()<faceTolerance && std::abs(wa-wb)<1e-12;
+        }
+        const double length=first.Dot(axis);
+        if(straight&&std::isfinite(length)&&std::abs(length)>faceTolerance) {
+            if(span)*span=SmExtent1d(std::min(start,start+length),std::max(start,start+length));
+            return true;
+        }
+    }
+    return false;
+}
+
 bool straightSupport(SmSurface* surface,const SmVector3d& axis) {
     SmVector3d normal;
     if(surface->IsPlanar(faceTolerance,nullptr,&normal))
@@ -17,27 +48,7 @@ bool straightSupport(SmSurface* surface,const SmVector3d& axis) {
     std::unique_ptr<SmSurface> analytic(raw);
     if(auto* cylinder=dynamic_cast<SmCylinder*>(raw))
         return (cylinder->GetZAxis()*axis).Length()<1e-8;
-    // Rational tensor-product extrusion: corresponding poles differ only by a
-    // common axial translation and have equal weights along the linear span.
-    auto* spline=dynamic_cast<SmBSplineSurface*>(surface);
-    if(!spline)return false;
-    for(auto dir:{SM_SP_U,SM_SP_V}) {
-        auto other=dir==SM_SP_U?SM_SP_V:SM_SP_U;
-        if(spline->GetDegree(dir)!=1||spline->GetNumberControlPoints(dir)!=2)continue;
-        bool straight=true;
-        SmVector3d first;
-        for(ULONG i=0;i<spline->GetNumberControlPoints(other);++i) {
-            SmPoint3d a,b;
-            double wa,wb;
-            check(spline->GetControlPoint(SM_CP_EUCLIDIAN_RATIONAL,dir==SM_SP_U?0:i,dir==SM_SP_U?i:0,a,wa),"wall pole");
-            check(spline->GetControlPoint(SM_CP_EUCLIDIAN_RATIONAL,dir==SM_SP_U?1:i,dir==SM_SP_U?i:1,b,wb),"wall pole");
-            auto delta=b-a;
-            if(!i)first=delta;
-            straight &= (delta*axis).Length()<faceTolerance && (delta-first).Length()<faceTolerance && std::abs(wa-wb)<1e-12;
-        }
-        if(straight)return true;
-    }
-    return false;
+    return extrusionSpan(surface,axis);
 }
 
 // Rotate only when necessary. Use the same signed Z direction for near-pole
@@ -103,8 +114,12 @@ FaceBands faceBands(const DbBody* b,uint32_t index) {
         else {
             require(r.wall,"curved boundary crosses the straight section");
             const bool uniform=std::abs(r.lo-plan.lower)<=faceTolerance&&std::abs(r.hi-plan.upper)<=faceTolerance;
-            if(!uniform)require(b->faces[static_cast<ULONG>(plan.band.size())]->GetSurface()->IsPlanar(faceTolerance),
-                                "nonplanar wall crosses a blend interface");
+            if(!uniform) {
+                auto* surface=b->faces[static_cast<ULONG>(plan.band.size())]->GetSurface();
+                SmExtent1d span;
+                require(surface->IsPlanar(faceTolerance)||extrusionSpan(surface,plan.axis,&span),
+                        "unsupported trimmed wall support");
+            }
             plan.band.push_back(uniform?1:3);
         }
     }
@@ -112,12 +127,41 @@ FaceBands faceBands(const DbBody* b,uint32_t index) {
     return plan;
 }
 
-void stretchWall(SmBrep* piece,const FaceBands& plan,double distance) {
-    const double factor=1+distance/(plan.upper-plan.lower);
-    const SmPoint3d origin=plan.axis*plan.lower;
-    alignToZ(piece,plan.axis,origin,false);
+void stretchWall(SmBrep* piece,const SmVector3d& axis,double lower,double upper,double distance) {
+    const double factor=1+distance/(upper-lower);
+    require(std::isfinite(factor)&&factor>0,"collapsed wall support");
+    const SmPoint3d origin=axis*lower;
+    alignToZ(piece,axis,origin,false);
     check(SmApiScaleByPt(piece,origin,{1,1,factor}),"resize straight wall");
-    alignToZ(piece,plan.axis,origin,true);
+    alignToZ(piece,axis,origin,true);
+}
+
+void moveWallTrim(SmBSplineCurve* c,const FaceBands& plan,double distance) {
+    double low=HUGE_VAL,high=-HUGE_VAL;
+    for(ULONG j=0;j<c->GetNumberControlPoints();++j) {
+        double weight;SmPoint3d point;
+        check(c->GetControlPoint(SM_CP_EUCLIDIAN_RATIONAL,j,point,weight),"trim control point");
+        require(weight>0,"invalid trim weights");
+        const double height=point.Dot(plan.axis);
+        low=std::min(low,height);high=std::max(high,height);
+    }
+    require(std::isfinite(low)&&std::isfinite(high)&&low<=high,"empty trim extent");
+    if(low>=plan.upper-faceTolerance)check(SmApiTranslate(c,plan.axis*distance),"move cap trim");
+    else if(high>plan.lower+faceTolerance) {
+        SmPoint3d a,b;
+        auto interval=c->GetNaturalInterval();
+        check(c->EvaluatePoint(interval.GetMin(),a),"trim start");
+        check(c->EvaluatePoint(interval.GetMax(),b),"trim end");
+        if(a.Dot(plan.axis)>b.Dot(plan.axis))std::swap(a,b);
+        const auto v=b-a;
+        require(a.Dot(plan.axis)<=plan.lower+faceTolerance&&b.Dot(plan.axis)>=plan.upper-faceTolerance&&
+                c->IsLinear(faceTolerance)&&(v*plan.axis).Length()<faceTolerance,"unsupported wall trim");
+        const double span=v.Dot(plan.axis);
+        require(std::isfinite(span)&&span>faceTolerance,"degenerate axial trim");
+        const double factor=1+distance/span;
+        require(std::isfinite(factor)&&factor>0,"collapsed axial trim");
+        check(SmApiScaleByPt(c,a,{factor,factor,factor}),"extend axial trim");
+    }
 }
 
 // Some planar side walls meet the flat cap on one edge and a blend on
@@ -132,37 +176,66 @@ std::unique_ptr<SmBrep> retrimWall(SmFace* wall,const FaceBands& plan,double dis
     check(wall->CreateOrientedTrimBoundary(*wall->GetContext(),FALSE,FALSE,loops,trims),"copy planar trims");
     SmTArray<SmCurve*> curves;
     for(auto c:trims) {
-        c->SetOwner(nullptr); // reversed trim copies retain the original edge back-pointer
-        double low=HUGE_VAL,high=-HUGE_VAL;
-        for(ULONG j=0;j<c->GetNumberControlPoints();++j) {
-            double weight;SmPoint3d point;
-            check(c->GetControlPoint(SM_CP_EUCLIDIAN_RATIONAL,j,point,weight),"trim control point");
-            require(weight>0,"invalid trim weights");
-            const double height=point.Dot(plan.axis);
-            low=std::min(low,height);high=std::max(high,height);
-        }
-        require(std::isfinite(low)&&std::isfinite(high)&&low<=high,"empty trim extent");
-        if(low>=plan.upper-faceTolerance)check(SmApiTranslate(c,plan.axis*distance),"move cap trim");
-        else if(high>plan.lower+faceTolerance) {
-            SmPoint3d a,b;
-            auto interval=c->GetNaturalInterval();
-            check(c->EvaluatePoint(interval.GetMin(),a),"trim start");
-            check(c->EvaluatePoint(interval.GetMax(),b),"trim end");
-            if(a.Dot(plan.axis)>b.Dot(plan.axis))std::swap(a,b);
-            const auto v=b-a;
-            require(a.Dot(plan.axis)<=plan.lower+faceTolerance&&b.Dot(plan.axis)>=plan.upper-faceTolerance&&
-                    c->IsLinear(faceTolerance)&&(v*plan.axis).Length()<faceTolerance,"unsupported planar trim");
-            const double span=v.Dot(plan.axis);
-            require(std::isfinite(span)&&span>faceTolerance,"degenerate axial trim");
-            const double factor=1+distance/span;
-            require(std::isfinite(factor)&&factor>0,"collapsed axial trim");
-            check(SmApiScaleByPt(c,a,{factor,factor,factor}),"extend axial trim");
-        }
+        c->SetOwner(nullptr);
+        moveWallTrim(c,plan,distance);
         curves.Add(c);
     }
     auto result=create([&](SmBrep*& out){return SmApiCreatePlanarFaces(curves,out);},"rebuild planar wall");
     trims.ReSet(); // the successful planar face producer consumed the curves
     return result;
+}
+
+double blendTrimGap(SmFace* face) {
+    double meanSurface,maxSurface,meanVertex,maxVertex,meanUV,maxUV;
+    check(face->CreateUVTrimCurves(FALSE,nullptr,nullptr,meanSurface,maxSurface,
+          meanVertex,maxVertex,meanUV,maxUV),"check blend parameter trims");
+    require(std::isfinite(maxSurface)&&maxVertex<=faceTolerance,"invalid blend trim");
+    return maxSurface;
+}
+
+// A side fillet can have two oblique end trims. Keep its exact support,
+// translate the moving end trim, and extend just the straight generators.
+std::unique_ptr<SmBrep> retrimStraightBlend(SmFace* wall,const FaceBands& plan,double distance) {
+    auto piece=std::unique_ptr<SmBrep>(new (*wall->GetContext()) SmBrep());
+    SmTArray<SmFace*> original,copies;
+    original.Add(wall);
+    check(wall->GetBrep()->CopyFaces(original,piece.get(),&copies,FALSE),"copy straight blend");
+    require(copies.GetSize()==1,"missing straight blend");
+    const double originalGap=blendTrimGap(copies[0]);
+    SmTArray<SmEdge*> edges;
+    piece->GetEdges(edges);
+    std::vector<std::unique_ptr<SmBSplineCurve>> curves;
+    for(auto edge:edges) {
+        std::unique_ptr<SmBSplineCurve> trim(edge->CreateTrimmedNURBSCurve(*piece->GetContext()));
+        require(trim!=nullptr,"missing exact blend trim");
+        trim->SetOwner(nullptr);
+        moveWallTrim(trim.get(),plan,distance);
+        curves.push_back(std::move(trim));
+    }
+    SmTArray<SmVertex*> vertices;
+    piece->GetVertices(vertices);
+    std::vector<SmPoint3d> points;
+    for(auto vertex:vertices) {
+        auto point=vertex->GetPoint();
+        const double h=point.Dot(plan.axis);
+        if(h>=plan.upper-faceTolerance)point+=plan.axis*distance;
+        else require(h<=plan.lower+faceTolerance,"blend vertex in straight section");
+        points.push_back(point);
+    }
+    // Resize the support over its own complete axial domain. The mitres
+    // sit inside that domain. Resizing over the shorter common straight
+    // section would cut off their ends on inward moves.
+    SmExtent1d span;
+    require(extrusionSpan(copies[0]->GetSurface(),plan.axis,&span),"unsupported blend support");
+    stretchWall(piece.get(),plan.axis,span.GetMin(),span.GetMax(),distance);
+    for(ULONG i=0;i<vertices.GetSize();++i)vertices[i]->SetPoint(points[i]);
+    for(ULONG i=0;i<edges.GetSize();++i) {
+        check(piece->ReplaceCurve(edges[i],curves[i].get()),"replace blend trim");
+        curves[i].release();
+    }
+    const double movedGap=blendTrimGap(copies[0]);
+    require(movedGap<=originalGap+faceTolerance,"blend trim exceeds original tolerance");
+    return piece;
 }
 
 void transferLabel(SmTopology* dst,SmTopology* src) {
@@ -201,7 +274,7 @@ std::unique_ptr<SmBrep> moveFaceBands(const DbBody* b,const FaceBands& plan,doub
         if(!faces.GetSize())continue;
         check(body(b)->CopyFaces(faces,piece.get(),&copies,FALSE),"copy boundary section");
         require(copies.GetSize()==faces.GetSize(),"missing copied face");
-        if(band==1)stretchWall(piece.get(),plan,distance);
+        if(band==1)stretchWall(piece.get(),plan.axis,plan.lower,plan.upper,distance);
         if(band==2)check(SmApiTranslate(piece.get(),plan.axis*distance),"move cap");
         SmCopyBrepMap reverse;
         check(result->MergeBrep(*piece,nullptr,&reverse),"assemble boundary sections");
@@ -209,11 +282,13 @@ std::unique_ptr<SmBrep> moveFaceBands(const DbBody* b,const FaceBands& plan,doub
             mapped(reverse,copies[i])->SetUserIndex1(oldFaces.at(faces[i])+1);
     }
     for(ULONG i=0;i<b->faces.GetSize();++i)if(plan.band[i]==3) {
-        auto piece=retrimWall(b->faces[i],plan,distance);
+        auto* wall=b->faces[i];
+        auto piece=wall->GetSurface()->IsPlanar(faceTolerance)?retrimWall(wall,plan,distance):
+                       retrimStraightBlend(wall,plan,distance);
         SmTArray<SmFace*> faces;piece->GetFaces(faces);
-        require(faces.GetSize()==1,"planar wall split");
+        require(faces.GetSize()==1,"wall split");
         SmCopyBrepMap reverse;
-        check(result->MergeBrep(*piece,nullptr,&reverse),"assemble planar wall");
+        check(result->MergeBrep(*piece,nullptr,&reverse),"assemble trimmed wall");
         mapped(reverse,faces[0])->SetUserIndex1(i+1);
     }
     SmBoolean solid=FALSE;ULONG stitched=0;double vertexGap=0,edgeGap=0;

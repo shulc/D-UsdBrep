@@ -35,7 +35,9 @@ in the wrapper repository. No Git submodule is required.
 A solid with a planar end face and straight walls can be edited with
 `Body.planarFaceNormal(face)` and `Body.movedPlanarFace(face, distance)`.
 The distance is signed in body coordinates. The selected cap and its blends
-translate rigidly. The operation retains vertex, edge and face labels and
+translate rigidly. On a box with four rounded upper edges, moving a side face
+resizes the two longitudinal blends and keeps all four radii and their
+mitred intersections. The operation retains vertex, edge and face labels and
 refuses unsupported boundaries or a displacement that collapses the walls.
 
 ## Use
