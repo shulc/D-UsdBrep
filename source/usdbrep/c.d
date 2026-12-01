@@ -74,6 +74,8 @@ extern(C) nothrow @nogc {
     DbStatus dbrep_rotate(const(DbBody)*,DbVec3,DbVec3,double,DbBody**);
     DbStatus dbrep_scale(const(DbBody)*,DbVec3,DbBody**);
     DbStatus dbrep_cut(const(DbBody)*,DbVec3,DbVec3,DbBody**);
+    DbStatus dbrep_planar_face_normal(const(DbBody)*,uint,DbVec3*);
+    DbStatus dbrep_move_planar_face(const(DbBody)*,uint,double,DbBody**);
     DbStatus dbrep_fillet(const(DbBody)*,const(uint)*,size_t,double,int,int,DbBody**);
     DbStatus dbrep_fillet_all(const(DbBody)*,double,DbBody**);
     DbStatus dbrep_chamfer_all(const(DbBody)*,double,DbBody**);

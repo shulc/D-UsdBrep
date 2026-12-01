@@ -18,9 +18,71 @@ struct BodyOwner {
 double volume(const DbBody* b){double v=0;OK(dbrep_volume(b,1e-6,&v));return v;}
 bool near(double a,double b,double tol=1e-5){return std::abs(a-b)<tol;}
 
+void checkFaceMove(unsigned selectedCount) {
+    BodyOwner box,rounded;
+    OK(dbrep_box({0,0,0},{40,30,20},&box.p));
+    std::vector<uint32_t> ids;
+    for(uint32_t i=0;i<12;++i){
+        DbEdgeInfo edge;OK(dbrep_edge_info(box.p,i,&edge));
+        if(selectedCount==12||(edge.start.z==20&&edge.end.z==20&&ids.size()<selectedCount))ids.push_back(i);
+    }
+    OK(dbrep_fillet(box.p,ids.data(),ids.size(),3,DB_CIRCULAR,1,&rounded.p));
+    DbCounts counts;OK(dbrep_counts(rounded.p,&counts));
+    uint32_t top=UINT32_MAX;
+    for(uint32_t i=0;i<counts.faces;++i){
+        DbVec3 n;
+        if(dbrep_planar_face_normal(rounded.p,i,&n)==DB_OK&&near(n.z,1))top=i;
+    }
+    EXPECT(top!=UINT32_MAX);
+    const double area=selectedCount==12?1200-(4-std::acos(-1.))*9:1200;
+    for(double delta:{5.,-4.}){
+        BodyOwner moved;OK(dbrep_move_planar_face(rounded.p,top,delta,&moved.p));
+        DbBounds bounds;OK(dbrep_bounds(moved.p,1,&bounds));
+        EXPECT(near(bounds.min.z,0)&&near(bounds.max.z,20+delta));
+        EXPECT(near(volume(moved.p)-volume(rounded.p),delta*area,.01));
+        // Sample the 45 degree point on the top/front fillet.
+        DbClosest closest;const double corner=3*(1-std::sqrt(.5));
+        OK(dbrep_closest_point(moved.p,{20,corner,20+delta-corner},&closest));
+        if(selectedCount!=1)EXPECT(closest.distance<1e-5);
+        int solid=0;OK(dbrep_is_manifold(moved.p,&solid));EXPECT(solid);
+    }
+    if(selectedCount==12) {
+        // A non-axis-aligned imported solid and a second edit after file IO.
+        std::vector<DbLabel> vertices(counts.vertices),edges(counts.edges),faces(counts.faces);
+        for(size_t i=0;i<vertices.size();++i)vertices[i]={i+1,11};
+        for(size_t i=0;i<edges.size();++i)edges[i]={i+1,22};
+        for(size_t i=0;i<faces.size();++i)faces[i]={i+1,33};
+        BodyOwner tagged,rotated,first,loaded,second;
+        OK(dbrep_with_component_labels(rounded.p,vertices.data(),vertices.size(),edges.data(),edges.size(),faces.data(),faces.size(),&tagged.p));
+        OK(dbrep_rotate(tagged.p,{0,0,0},{1,0,0},30,&rotated.p));
+        auto target=[&](DbBody* model) {
+            DbTopology* t=nullptr;OK(dbrep_topology(model,.01,4096,100000,&t));DbTopologyView view;OK(dbrep_topology_view(t,&view));
+            uint32_t f=UINT32_MAX;
+            for(uint32_t i=0;i<view.face_count;++i)if(view.faces[i].label.first==top+1&&view.faces[i].label.second==33)f=i;
+            dbrep_topology_destroy(t);EXPECT(f!=UINT32_MAX);return f;
+        };
+        DbVec3 n;OK(dbrep_planar_face_normal(rotated.p,target(rotated.p),&n));EXPECT(near(n.y,-.5));
+        OK(dbrep_move_planar_face(rotated.p,target(rotated.p),5,&first.p));
+        OK(dbrep_write_smb(first.p,"face-move.smb",1));OK(dbrep_read_smb("face-move.smb",1,&loaded.p));std::remove("face-move.smb");
+        OK(dbrep_move_planar_face(loaded.p,target(loaded.p),-4,&second.p));
+        EXPECT(near(volume(second.p)-volume(rounded.p),area,.01));
+        DbTopology* t=nullptr;OK(dbrep_topology(second.p,.01,4096,100000,&t));DbTopologyView view;OK(dbrep_topology_view(t,&view));
+        auto labels=[](auto* rows,size_t count,uint64_t tag) {
+            std::vector<bool> seen(count);
+            for(size_t i=0;i<count;++i) {
+                auto l=rows[i].label;EXPECT(l.second==tag&&l.first&&l.first<=count&&!seen[l.first-1]);seen[l.first-1]=true;
+            }
+        };
+        labels(view.vertices,view.vertex_count,11);labels(view.edges,view.edge_count,22);labels(view.faces,view.face_count,33);
+        dbrep_topology_destroy(t);
+    }
+    BodyOwner failed;EXPECT(dbrep_move_planar_face(rounded.p,top,-20,&failed.p)!=DB_OK&&!failed.p);
+}
+
 int main(){
     EXPECT(dbrep_abi_version()==1);EXPECT(std::strlen(dbrep_upstream_commit())==40);
     OK(dbrep_initialize());
+    checkFaceMove(1);checkFaceMove(4);checkFaceMove(12);
     BodyOwner box;OK(dbrep_box({0,0,0},{10,10,10},&box.p));
     DbCounts counts{};OK(dbrep_counts(box.p,&counts));EXPECT(counts.vertices==8&&counts.edges==12&&counts.faces==6);
     EXPECT(near(volume(box.p),1000));

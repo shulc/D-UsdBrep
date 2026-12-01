@@ -111,6 +111,11 @@ DbStatus dbrep_scale(const DbBody* body, DbVec3 factors, DbBody** out);
 DbStatus dbrep_cut(const DbBody* body, DbVec3 origin, DbVec3 normal, DbBody** out);
 /* Edge indices belong to this exact body. Copies map selected topology using
  * SMLib's explicit source-to-copy map, never by assuming traversal order. */
+/* Move an outer planar cap of a prismatic solid along its outward normal.
+ * Parallel straight walls change length; cap blends translate rigidly. The
+ * operation preserves user labels and rejects unsupported wall topology. */
+DbStatus dbrep_planar_face_normal(const DbBody*,uint32_t face,DbVec3* out);
+DbStatus dbrep_move_planar_face(const DbBody*,uint32_t face,double distance,DbBody** out);
 DbStatus dbrep_fillet(const DbBody* body, const uint32_t* edges, size_t count,
                      double radius, int32_t profile, int32_t continuity, DbBody** out);
 DbStatus dbrep_fillet_all(const DbBody* body, double radius, DbBody** out);

@@ -2,6 +2,9 @@
 #include "usdbrep.h"
 #include <SmSmlibAll.h>
 #include <SmPoly.h>
+#include <SmCylinder.h>
+#include <SmApiTrimmedSurfaces.h>
+#include <map>
 #include <SmLine.h>
 #include <SmBSplineCurve.h>
 #include <SmCopyBrepMap.h>
@@ -193,6 +196,8 @@ DbVec3 normal(SmPolyVertex* v,SmFace* face) {
 }
 }
 
+#include "planar_face_move.inc"
+
 extern "C" {
 uint32_t dbrep_abi_version(void){return 1;}
 const char* dbrep_upstream_commit(void){return DB_UPSTREAM_COMMIT;}
@@ -293,6 +298,17 @@ DbStatus dbrep_scale(const DbBody* b,DbVec3 factors,DbBody** out){return changed
     return SmApiScale(p,native(factors));});}
 DbStatus dbrep_cut(const DbBody* b,DbVec3 origin,DbVec3 n,DbBody** out){return changed(b,out,"cut",[&](SmBrep* p){
     point(origin);direction(n);return SmApiCut(p,native(origin),native(n));});}
+DbStatus dbrep_planar_face_normal(const DbBody* b,uint32_t face,DbVec3* out) {
+    if(out)*out={};
+    return guarded([&]{require(out,"output is null");*out=plain(faceBands(b,face).axis);});
+}
+DbStatus dbrep_move_planar_face(const DbBody* b,uint32_t face,double distance,DbBody** out) {
+    return produce(out,[&]{
+        require(validValue(distance),"invalid face distance");
+        const auto plan=faceBands(b,face);
+        return distance==0?copy(b):moveFaceBands(b,plan,distance);
+    });
+}
 DbStatus dbrep_fillet(const DbBody* b,const uint32_t* edges,size_t count,double radius,int32_t type,int32_t continuity,DbBody** out){return produce(out,[&]{
     body(b);selection(edges,count,b->edges.GetSize());positive(radius);
     require(type>=DB_LINEAR&&type<=DB_BLEND&&continuity>=1&&continuity<=3,"invalid fillet profile or continuity");

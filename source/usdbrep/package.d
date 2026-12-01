@@ -85,6 +85,10 @@ struct Body {
     Body filleted(scope const(uint)[] edges,double radius,FilletProfile profile=FilletProfile.circular,int continuity=1) const {
         DbBody* p;check(dbrep_fillet(handle_,edges.ptr,edges.length,radius,cast(int)profile,continuity,&p));return Body(p);
     }
+    DbVec3 planarFaceNormal(uint face) const {DbVec3 n;check(dbrep_planar_face_normal(handle_,face,&n));return n;}
+    Body movedPlanarFace(uint face,double distance) const {
+        DbBody* p;check(dbrep_move_planar_face(handle_,face,distance,&p));return Body(p);
+    }
     Body filletedAll(double radius) const {DbBody* p;check(dbrep_fillet_all(handle_,radius,&p));return Body(p);}
     /// Width across the chamfer face; distinct from setback along each face.
     Body chamferedAll(double width) const {DbBody* p;check(dbrep_chamfer_all(handle_,width,&p));return Body(p);}

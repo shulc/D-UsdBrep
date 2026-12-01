@@ -32,6 +32,12 @@ reject a different revision, tracked modifications or untracked source additions
 Upstream is fetched into ignored `extern/usd-brep/`; no upstream source is vendored
 in the wrapper repository. No Git submodule is required.
 
+A solid with a planar end face and straight walls can be edited with
+`Body.planarFaceNormal(face)` and `Body.movedPlanarFace(face, distance)`.
+The distance is signed in body coordinates. The selected cap and its blends
+translate rigidly. The operation retains vertex, edge and face labels and
+refuses unsupported boundaries or a displacement that collapses the walls.
+
 ## Use
 
 ```d
