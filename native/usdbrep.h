@@ -116,7 +116,7 @@ DbStatus dbrep_cut(const DbBody* body, DbVec3 origin, DbVec3 normal, DbBody** ou
  * operation preserves user labels and rejects unsupported wall topology. */
 DbStatus dbrep_planar_face_normal(const DbBody*,uint32_t face,DbVec3* out);
 DbStatus dbrep_move_planar_face(const DbBody*,uint32_t face,double distance,DbBody** out);
-/* Recognized local-axis box with one circular edge or four around one side.
+/* Recognized local-axis box with one circular edge, four around one side, or twelve circular edges.
  * Direction points toward increasing radius. Faces retain labels; uniquely
  * corresponding edges/vertices retain theirs, ambiguous or new ones get zero. */
 DbStatus dbrep_box_round_info(const DbBody*,uint32_t,double* radius,DbVec3* direction);
