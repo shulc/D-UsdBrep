@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+// Local box coordinates are independent of scene and body placements.
+namespace {
+using Supports = std::pair<int,int>; // Each plane is 2*axis + (maximum side).
+struct BoxRounds {
+    SmPoint3d lo,hi;
+    std::map<Supports,SmFace*> faces;
+    std::map<Supports,double> radii;
+    std::map<SmFace*,Supports> roles;
+    double plane(int id) const {return id%2?hi[id/2]:lo[id/2];}
+};
+double sideSign(int id){return id%2?1.:-1.;}
+
+BoxRounds inspectBoxRounds(SmBrep* solid) {
+    SmTArray<SmFace*> faces;solid->GetFaces(faces);
+    require(faces.GetSize()==7||faces.GetSize()==10,"expected one or four rounded box edges");
+    SmBoolean closed;long regions,voids;
+    check(SmApiBrepIsManifoldSolid(solid,closed),"box shell");
+    check(SmApiBrepMaterialCensus(solid,regions,voids),"box regions");
+    require(closed&&regions==1&&!voids,"expected one closed box");
+    BoxRounds box;
+    check(SmApiBrepBoundingBox(solid,TRUE,box.lo,box.hi),"box bounds");
+    const double extent=(box.hi-box.lo).Length();
+    const double eps=std::max(1e-8,extent*1e-7);
+    for(auto f:faces){
+        SmTArray<SmLoop*> loops;f->GetLoops(loops);
+        require(loops.GetSize()==1,"unsupported trimmed box face");
+        auto surface=f->GetSurface();
+        SmPoint3d point;SmVector3d normal;
+        Supports role{-1,-1};
+        if(surface->IsPlanar(eps,&point,&normal)){
+            for(int i=0;i<6;i++)if(std::abs(std::abs(normal[i/2])-1)<1e-10&&
+                std::abs(point[i/2]-box.plane(i))<=eps)role={i,i};
+        }else{
+            // The straight generator and the two tangency extents identify the
+            // edge even after the corner seam splits into several trimmed edges.
+            std::unique_ptr<SmSurface> recognized;
+            auto cylinder=dynamic_cast<SmCone*>(surface);
+            if(!cylinder){
+                SmSurface* analytic=nullptr;
+                check(surface->CopyAndAddAnalytics(*surface->GetContext(),analytic),"recognize box cylinder");
+                recognized.reset(analytic);cylinder=dynamic_cast<SmCone*>(analytic);
+            }
+            require(cylinder&&std::abs(cylinder->GetBotRadius()-cylinder->GetTopRadius())<=eps,"box round must be cylindrical");
+            SmExtent3d bounds;check(f->CalculateTightBoundingBox(bounds),"round bounds");
+            for(int axis=0;axis<3;axis++){
+                SmVector3d along(0,0,0);along[axis]=1;
+                if((along*cylinder->GetZAxis()).Length()>1e-8)continue;
+                int a=(axis+1)%3,b=(axis+2)%3;if(a>b)std::swap(a,b);
+                const double r=bounds.GetMax(a)-bounds.GetMin(a);
+                if(r<=eps||std::abs(r-cylinder->GetBotRadius())>eps||std::abs(r-(bounds.GetMax(b)-bounds.GetMin(b)))>eps)continue;
+                for(int i:{2*a,2*a+1})for(int j:{2*b,2*b+1}){
+                    if(std::abs((i%2?bounds.GetMax(a):bounds.GetMin(a))-box.plane(i))>eps||
+                       std::abs((j%2?bounds.GetMax(b):bounds.GetMin(b))-box.plane(j))>eps)continue;
+                    bool circle=true;
+                    for(double u:{.2,.5,.8})for(double v:{.2,.5,.8}){
+                        SmPoint3d p;check(surface->EvaluatePoint(f->GetUVDomain().Evaluate(u,v),p),"round profile");
+                        double x=(p[a]-box.plane(i))*sideSign(i)+r;
+                        double y=(p[b]-box.plane(j))*sideSign(j)+r;
+                        circle&=x>=-eps&&y>=-eps&&std::abs(std::hypot(x,y)-r)<=eps;
+                    }
+                    if(circle){require(role.first<0,"ambiguous box round");role={i,j};box.radii[role]=r;}
+                }
+            }
+        }
+        require(role.first>=0&&box.faces.emplace(role,f).second,"unsupported box face");
+        box.roles.emplace(f,role);
+    }
+    for(int i=0;i<6;i++)require(box.faces.count({i,i}),"missing box support");
+    if(box.radii.size()==4){
+        bool common=false;
+        for(int i=0;i<6;i++){
+            int count=0;for(auto& r:box.radii)count+=(r.first.first==i||r.first.second==i);
+            common|=count==4;
+        }
+        require(common,"expected four rounds around one box face");
+    }else require(box.radii.size()==1,"expected one rounded edge");
+    return box;
+}
+
+template<class T> void mapRoundComponents(const SmTArray<T*>& old,const SmTArray<T*>& now,
+                                          const BoxRounds& a,const BoxRounds& b) {
+    using Key=std::vector<Supports>;
+    auto group=[](const SmTArray<T*>& items,const BoxRounds& box){
+        std::map<Key,std::vector<T*>> groups;
+        for(auto item:items){
+            SmTArray<SmFace*> incident;item->GetFaces(incident);
+            Key key;for(auto f:incident)key.push_back(box.roles.at(f));
+            std::sort(key.begin(),key.end());groups[key].push_back(item);
+        }
+        return groups;
+    };
+    auto before=group(old,a);
+    for(auto& row:group(now,b)){
+        auto it=before.find(row.first);
+        for(auto item:row.second){
+            item->SetUserIndex1(0);item->SetUserIndex2(0);
+            if(it!=before.end()&&it->second.size()==1&&row.second.size()==1)
+                transferLabel(item,it->second.front());
+        }
+    }
+}
+
+std::unique_ptr<SmBrep> resizedBoxRound(const DbBody* src,uint32_t face,double radius) {
+    positive(radius);body(src);require(face<src->faces.GetSize(),"invalid face index");
+    auto plan=inspectBoxRounds(body(src));const auto key=plan.roles.at(src->faces[face]);
+    require(plan.radii.count(key),"select a circular box round");
+    auto wanted=plan.radii;wanted[key]=radius;
+    const auto size=plan.hi-plan.lo;
+    const double scale=20/std::max({size.x,size.y,size.z});
+    for(auto& entry:wanted){
+        for(int plane:{entry.first.first,entry.first.second}){
+            int other=plane==entry.first.first?entry.first.second:entry.first.first;
+            Supports opposite{std::min(plane^1,other),std::max(plane^1,other)};
+            auto it=wanted.find(opposite);
+            const double clear=size[plane/2]-entry.second-(it==wanted.end()?0.:it->second);
+            require(entry.second*scale>1e-4&&clear*scale>1e-3,"radius would collapse a box face");
+        }
+    }
+    auto result=create([&](SmBrep*& p){return SmApiCreateBox({0,0,0},size.x*scale,size.y*scale,size.z*scale,p);},"box supports");
+    SmTArray<SmEdge*> edges,chosen;result->GetEdges(edges);
+    SmTArray<double> radii;SmTArray<SmFilletSurfaceGeneratorType> profiles;
+    for(auto edge:edges){
+        auto a=edge->GetStartVertex()->GetPoint(),b=edge->GetEndVertex()->GetPoint();
+        std::vector<int> sides;
+        for(int j=0;j<3;j++)if(a[j]==b[j])sides.push_back(2*j+(a[j]>0));
+        require(sides.size()==2,"invalid box edge");
+        auto it=wanted.find({sides[0],sides[1]});
+        if(it!=wanted.end()){chosen.Add(edge);radii.Add(it->second*scale);profiles.Add(SM_FSG_CIRCULAR);}
+    }
+    require(chosen.GetSize()==wanted.size(),"missing box radius edge");
+    check(SmApiFilletEdgesPerEdge(result.get(),chosen,radii,profiles,1,1.),"rebuild box rounds");
+    check(SmApiScaleByPt(result.get(),{0,0,0},{1/scale,1/scale,1/scale}),"restore box size");
+    check(SmApiTranslate(result.get(),plan.lo),"restore box origin");
+    auto rebuilt=inspectBoxRounds(result.get());
+    const double tol=std::max(1e-8,size.Length()*1e-7);
+    require((rebuilt.lo-plan.lo).Length()<tol&&(rebuilt.hi-plan.hi).Length()<tol,"box supports changed");
+    for(auto& row:wanted)require(rebuilt.radii.count(row.first)&&std::abs(rebuilt.radii.at(row.first)-row.second)<tol,"box radius mismatch");
+    for(auto& row:rebuilt.radii)
+        require(blendTrimGap(rebuilt.faces.at(row.first))<=std::max(faceTolerance,size.Length()*1e-6),"box round trim gap");
+    for(auto& row:plan.faces)transferLabel(rebuilt.faces.at(row.first),row.second);
+    SmTArray<SmEdge*> newEdges;SmTArray<SmVertex*> newVertices;
+    result->GetEdges(newEdges);result->GetVertices(newVertices);
+    mapRoundComponents(src->edges,newEdges,plan,rebuilt);mapRoundComponents(src->vertices,newVertices,plan,rebuilt);
+    return result;
+}
+}
+
+extern "C" DbStatus dbrep_box_round_info(const DbBody* b,uint32_t ordinal,double* radius,DbVec3* direction) {
+    if(radius)*radius=0;
+    if(direction)*direction={};
+    return guarded([&]{
+        body(b);require(radius&&direction&&ordinal<b->faces.GetSize(),"invalid box round query");
+        auto plan=inspectBoxRounds(body(b));auto key=plan.roles.at(b->faces[ordinal]);
+        require(plan.radii.count(key),"select a circular box round");
+        SmVector3d n(0,0,0);for(int side:{key.first,key.second})n[side/2]=-sideSign(side)/std::sqrt(2.);
+        *direction=plain(n);*radius=plan.radii.at(key);
+    });
+}
+extern "C" DbStatus dbrep_resize_box_round(const DbBody* b,uint32_t face,double radius,DbBody** out) {
+    return produce(out,[&]{return resizedBoxRound(b,face,radius);});
+}

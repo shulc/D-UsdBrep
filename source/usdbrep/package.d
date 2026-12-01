@@ -85,6 +85,12 @@ struct Body {
     Body filleted(scope const(uint)[] edges,double radius,FilletProfile profile=FilletProfile.circular,int continuity=1) const {
         DbBody* p;check(dbrep_fillet(handle_,edges.ptr,edges.length,radius,cast(int)profile,continuity,&p));return Body(p);
     }
+    double boxRoundRadius(uint face,out DbVec3 direction) const {
+        double radius;check(dbrep_box_round_info(handle_,face,&radius,&direction));return radius;
+    }
+    Body resizedBoxRound(uint face,double radius) const {
+        DbBody* p;check(dbrep_resize_box_round(handle_,face,radius,&p));return Body(p);
+    }
     DbVec3 planarFaceNormal(uint face) const {DbVec3 n;check(dbrep_planar_face_normal(handle_,face,&n));return n;}
     Body movedPlanarFace(uint face,double distance) const {
         DbBody* p;check(dbrep_move_planar_face(handle_,face,distance,&p));return Body(p);

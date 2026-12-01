@@ -139,7 +139,41 @@ void checkFaceMove(unsigned selectedCount) {
     BodyOwner failed;EXPECT(dbrep_move_planar_face(rounded.p,top,-20,&failed.p)!=DB_OK&&!failed.p);
 }
 
+void checkBoxRoundEdit(bool ring) {
+    BodyOwner box,rounded,loaded;
+    OK(dbrep_box({-1,-1,-1},{2,2,2},&box.p));
+    std::vector<uint32_t> edges;
+    for(uint32_t i=0;i<12;i++){
+        DbEdgeInfo edge;OK(dbrep_edge_info(box.p,i,&edge));
+        if(ring?(edge.start.z==1&&edge.end.z==1):
+                (edge.start.x==-1&&edge.end.x==-1&&edge.start.y==1&&edge.end.y==1))edges.push_back(i);
+    }
+    OK(dbrep_fillet(box.p,edges.data(),edges.size(),.2,DB_CIRCULAR,1,&rounded.p));
+    const char* path="box-round.smb";
+    OK(dbrep_write_smb(rounded.p,path,1));OK(dbrep_read_smb(path,1,&loaded.p));
+    for(double target:{.35,.2}){
+        DbCounts counts;OK(dbrep_counts(loaded.p,&counts));uint32_t face=UINT32_MAX;
+        for(uint32_t i=0;i<counts.faces;i++){
+            double radius;DbVec3 n;
+            if(dbrep_box_round_info(loaded.p,i,&radius,&n)==DB_OK&&(!ring||n.x<-.5))face=i;
+        }
+        EXPECT(face!=UINT32_MAX);BodyOwner edited;
+        OK(dbrep_resize_box_round(loaded.p,face,target,&edited.p));
+        int32_t solid=0;OK(dbrep_is_manifold(edited.p,&solid));EXPECT(solid);
+        OK(dbrep_write_smb(edited.p,path,1));dbrep_body_destroy(loaded.p);loaded.p=nullptr;
+        OK(dbrep_read_smb(path,1,&loaded.p));unsigned rounds=0;
+        for(uint32_t i=0;i<counts.faces;i++){
+            double radius;DbVec3 n;
+            if(dbrep_box_round_info(loaded.p,i,&radius,&n)!=DB_OK)continue;
+            ++rounds;EXPECT(near(radius,!ring||n.x<-.5?target:.2));
+        }
+        EXPECT(rounds==edges.size());
+    }
+    std::remove(path);
+}
+
 int main(){
+    checkBoxRoundEdit(false);checkBoxRoundEdit(true);
     EXPECT(dbrep_abi_version()==1);EXPECT(std::strlen(dbrep_upstream_commit())==40);
     OK(dbrep_initialize());
     checkFaceMove(1);checkFaceMove(4);checkFaceMove(12);

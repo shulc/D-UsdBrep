@@ -197,6 +197,8 @@ DbVec3 normal(SmPolyVertex* v,SmFace* face) {
 }
 
 #include "planar_face_move.inc"
+#include <SmFilletSolver.h>
+#include "box_round.inc"
 
 extern "C" {
 uint32_t dbrep_abi_version(void){return 1;}

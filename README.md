@@ -40,6 +40,14 @@ resizes the two longitudinal blends and keeps all four radii and their
 mitred intersections. The operation retains vertex, edge and face labels and
 refuses unsupported boundaries or a displacement that collapses the walls.
 
+For a box with one circular edge round or four around a common face,
+`boxRoundRadius(face, inward)` returns the radius in body units and an inward
+unit bisector for dragging. `resizedBoxRound(face, radius)` rebuilds the exact
+body with independent radii after a native file round trip. Recognition uses
+the six planes in body coordinates and the circular extrusions tangent to them.
+Face labels survive. New edges or vertices at a split corner receive empty
+labels when their source correspondence is ambiguous.
+
 ## Use
 
 ```d
