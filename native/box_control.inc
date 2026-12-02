@@ -164,9 +164,10 @@ SeamQuality controlSeam(SmEdge* edge,unsigned divisions){
 // A twisted support needs the circular sweep about the rolling-ball
 // centerline. Interpolate the three homogeneous arc controls along the rails.
 class ControlSections final:public SmCircularCrossSectionFSG {
+    const unsigned segments;
     using Section=std::array<std::array<double,4>,3>;
 public:
-    ControlSections():SmCircularCrossSectionFSG(FALSE,1e-5){}
+    explicit ControlSections(unsigned spans):SmCircularCrossSectionFSG(FALSE,1e-5),segments(spans){}
     SmStatus CreateSurface(SmFilletSolver& solver,SmBSplineCurve* center,SmBSplineCurve* first,SmBSplineCurve* second,
             const SmTArray<SmTsectPnt*>& points,SmSurface* a,SmBSplineCurve* ua,SmSurface* b,SmBSplineCurve* ub,SmBSplineSurface*& output) override {
         if(a->IsPlanar(faceTolerance)&&b->IsPlanar(faceTolerance))
@@ -187,7 +188,6 @@ public:
             return SM_SUCCESS;
         };
         SmTArray<double> knots,vknots,weights;SmTArray<ULONG> mult,vmult;SmTArray<SmPoint3d> poles;
-        constexpr unsigned segments=8;
         const double dt=(hi-lo)/segments,eps=dt*1e-4;
         for(unsigned i=0;i<=segments;++i){
             const double t=i==segments?hi:lo+i*dt;
@@ -210,7 +210,7 @@ public:
             mult,vmult,knots,vknots,SM_KT_PIECEWISE_BEZIER_KNOTS,&weights,nullptr,output);
     }
 };
-void filletSupports(SmBrep* solid,const DbBoxControls& data,double scale){
+void filletSupports(SmBrep* solid,const DbBoxControls& data,double scale,unsigned spans){
     SmTArray<SmEdge*> edges,chosen;solid->GetEdges(edges);require(edges.GetSize()==12,"control edge count");
     SmTArray<double> radii;SmTArray<SmFilletSurfaceGeneratorType> profiles;
     for(auto edge:edges){
@@ -222,7 +222,7 @@ void filletSupports(SmBrep* solid,const DbBoxControls& data,double scale){
     if(!chosen.GetSize())return;
     SmFilletExecutive exec(*solid->GetContext(),solid);SmTArray<SmFilletSolverType> types;types.Add(SM_FS_CONST_RADIUS);
     check(exec.SetFilletParameters(solid,chosen,profiles,types,radii,nullptr,1e-5,5.,.1,1e-5,1,1.),"control fillet parameters");
-    auto generator=new (*solid->GetContext()) ControlSections();
+    auto generator=new (*solid->GetContext()) ControlSections(spans);
     exec.AddFilletSurfaceGenerator(generator);
     for(auto solver:exec.GetFilletSolvers())solver->SetFilletSurfaceGenerator(generator);
     check(exec.DoFillet(),"control fillets");check(solid->StitchAndOrient(),"orient rounded box");
@@ -255,7 +255,7 @@ double sectionError(SmFace* f,double radius,bool swap){
     }
     return sections>=3?worst:std::numeric_limits<double>::infinity();
 }
-BoxRounds identifyBuiltControls(SmBrep* solid,const ControlPoints& p,const DbBoxControls& controls,double scale){
+BoxRounds identifyBuiltControls(SmBrep* solid,const ControlPoints& p,const DbBoxControls& controls,double scale,double tolerance){
     SmTArray<SmFace*> faces;solid->GetFaces(faces);
     BoxRounds result;result.lo=p[0];result.hi=p[0];
     for(auto q:p)for(int a=0;a<3;++a){result.lo[a]=std::min(result.lo[a],q[a]);result.hi[a]=std::max(result.hi[a],q[a]);}
@@ -272,7 +272,7 @@ BoxRounds identifyBuiltControls(SmBrep* solid,const ControlPoints& p,const DbBox
             auto neighbor=adj[0]==f?adj[1]:adj[0];auto id=neighbor->GetUserIndex1();
             if(!id)continue;
             const auto seam=controlSeam(e,24);
-            if(seam.cosine>.9999984769132877&&seam.gap<=1e-4)supports.insert(int(id)-1);
+            if(seam.cosine>.9999984769132877&&seam.gap<=tolerance)supports.insert(int(id)-1);
             else failed.insert(int(id)-1);
         }
         if(supports.size()<2){corners.push_back(f);continue;}
@@ -282,7 +282,7 @@ BoxRounds identifyBuiltControls(SmBrep* solid,const ControlPoints& p,const DbBox
         const double r=controls.radii[radiusSlot(key.first,key.second)]*scale;
         require(r>0&&result.faces.emplace(key,f).second,"unexpected control strip");
         const auto error=std::min(sectionError(f,r,false),sectionError(f,r,true));
-        require(error<=1e-4,"control strip radius differs from requested value");
+        require(error<=tolerance,"control strip radius differs from requested value");
         result.roles[f]=key;result.radii[key]=r;
     }
     for(auto f:corners){
@@ -296,16 +296,19 @@ BoxRounds identifyBuiltControls(SmBrep* solid,const ControlPoints& p,const DbBox
         }
         int index=0;while(index<8&&cornerRole(index)!=planes)++index;
         require(bands.size()==3&&index<8&&result.faces.emplace(Supports{-1,index},f).second,"ambiguous control corner");result.roles[f]={-1,index};
-        if(!cornerSeamsTangent(f,1e-4,40)){
-            fitCornerTangents(result,f,index,1e-4,true);
-            require(cornerSeamsTangent(f,1e-4,128),"control corner exceeds tangency tolerance");
+        if(!cornerSeamsTangent(f,tolerance,40)){
+            fitCornerTangents(result,f,index,tolerance,true);
+            require(cornerSeamsTangent(f,tolerance,128),"control corner exceeds tangency tolerance");
         }
     }
     require(result.faces.size()==faces.GetSize(),"incomplete support face map");
     return result;
 }
 std::unique_ptr<SmBrep> movedControls(const DbBody* b,DbBoxControls& controls,
-        unsigned mode,unsigned ordinal,DbVec3 delta,bool coons,bool& retryBlend){
+        unsigned mode,unsigned ordinal,DbVec3 delta,unsigned pass,bool& retryBlend){
+    const bool coons=(pass%2)!=0;
+    const unsigned spans=pass>=2?24:8;
+    const double normalizedExtent=pass>=4?400.:pass>=2?100.:175.;
     point(delta);auto old=storedRoles(b,controls);
     auto target=resolveControl(b,old,mode,ordinal);
     ControlPoints points;
@@ -315,7 +318,7 @@ std::unique_ptr<SmBrep> movedControls(const DbBody* b,DbBoxControls& controls,
         controls.corners[i]=plain(points[i]);
     }
     const auto origin=points[0];double extent=0;for(auto q:points)extent=std::max(extent,(q-origin).Length());
-    positive(extent);const double scale=175./extent;
+    positive(extent);const double scale=normalizedExtent/extent;
     for(auto& q:points)q=(q-origin)*scale;
     checkControlCell(points);
     auto result=buildSupports(points);
@@ -333,13 +336,13 @@ std::unique_ptr<SmBrep> movedControls(const DbBody* b,DbBoxControls& controls,
             else {first.radii[i]=0;counts[1]++;}
         }
         require(counts[0]==2&&counts[1]==2,"unsupported mitre configuration");
-        filletSupports(result.get(),first,scale);filletSupports(other.get(),second,scale);
+        filletSupports(result.get(),first,scale,spans);filletSupports(other.get(),second,scale,spans);
         SmBrep* joined=nullptr;
         check(SmApiBooleanWithOptions(result.get(),other.get(),SM_BO_INTERSECTION,
             FALSE,FALSE,TRUE,FALSE,TRUE,joined),"control mitres");
         require(joined==result.get(),"unexpected mitre result");
-    }else filletSupports(result.get(),controls,scale);
-    auto newBox=identifyBuiltControls(result.get(),points,controls,scale);
+    }else filletSupports(result.get(),controls,scale,spans);
+    auto newBox=identifyBuiltControls(result.get(),points,controls,scale,1e-4*normalizedExtent/175.);
     retryBlend=false;
     std::map<unsigned,SmFace*> byRole;
     BoxRounds oldBox;

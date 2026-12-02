@@ -318,12 +318,16 @@ DbStatus dbrep_move_box_control(const DbBody* b,const DbBoxControls* data,uint32
     DbBoxControls next{};
     auto status=produce(out,[&]{
         body(b);require(data&&updated,"missing controls");next=*data;
-        bool retryBlend=false;
-        try{return movedControls(b,next,mode,ordinal,delta,false,retryBlend);}
-        catch(const Failure&){
-            if(!retryBlend||(b->faces.GetSize()!=26&&b->faces.GetSize()!=10))throw;
-            next=*data;error_text[0]=0;kernel_status=0;
-            return movedControls(b,next,mode,ordinal,delta,true,retryBlend);
+        // Try the simultaneous solve first, then an alternative corner
+        // construction. Refine the sweep only for rounded corners that fail.
+        const unsigned attempts=b->faces.GetSize()==10?6:b->faces.GetSize()==26?4:1;
+        for(unsigned pass=0;;++pass){
+            bool retryBlend=false;next=*data;
+            try{return movedControls(b,next,mode,ordinal,delta,pass,retryBlend);}
+            catch(const Failure&){
+                if(!retryBlend||pass+1==attempts)throw;
+                error_text[0]=0;kernel_status=0;
+            }
         }
     });
     if(updated)*updated=status==DB_OK?next:DbBoxControls{};

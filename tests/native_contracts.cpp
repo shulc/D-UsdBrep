@@ -257,6 +257,17 @@ void checkControlMove(unsigned count,bool mixed){
             EXPECT(!std::memcmp(next.radii,controls.radii,sizeof(next.radii)));
             int32_t manifold;OK(dbrep_is_manifold(result.p,&manifold));EXPECT(manifold);
         }
+        if(mode==0&&count==4){
+            for(double d:{-.2,.2}){
+                DbVec3 shift{.27*d,-.35*d,d};
+                BodyOwner result;DbBoxControls next{};
+                OK(dbrep_move_box_control(loaded.p,&controls,mode,ordinal,shift,&next,&result.p));
+                EXPECT(near(next.corners[7].x,controls.corners[7].x+shift.x));
+                EXPECT(near(next.corners[7].y,controls.corners[7].y+shift.y));
+                EXPECT(near(next.corners[7].z,controls.corners[7].z+shift.z));
+                EXPECT(!std::memcmp(next.radii,controls.radii,sizeof(next.radii)));
+            }
+        }
         BodyOwner invalid;DbBoxControls rejected{};
         EXPECT(dbrep_move_box_control(loaded.p,&controls,mode,ordinal,{0,0,-3},&rejected,&invalid.p)!=DB_OK&&!invalid.p);
     }
