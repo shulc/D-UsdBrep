@@ -170,12 +170,18 @@ void checkBoxRoundEdit(unsigned count) {
         EXPECT(rounds==edges.size());
     }
     if(count==12){
-        for(double top:{double(.22f),.24,.15}){
+        // Include repeated small drags from an SMB with unequal upper strips.
+        const double upper[][2]={
+            {.200001,.200001},{.199999,.199999},{.2,.200001},{.2,.199999},
+            {.200001,.2},{.199999,.2},{.120001,.200001},{.119999,.199999},{.1201,.2001},{.121,.201},{.119,.199},{.122,.202},{.136,.216},
+            {double(.12f)+double(.22f)-.2f,double(.22f)},{.24,.24},{.15,.15}
+        };
+        for(const auto& target:upper){
             std::vector<uint32_t> faces;std::vector<double> radii;
             for(uint32_t f=0;f<26;++f){
                 double r;DbVec3 n;
                 if(dbrep_box_round_info(loaded.p,f,&r,&n)==DB_OK&&n.z<-.5){
-                    faces.push_back(f);radii.push_back(top==double(.22f)&&n.x<-.5?double(.12f)+top-.2f:top);
+                    faces.push_back(f);radii.push_back(target[n.x<-.5?0:1]);
                 }
             }
             EXPECT(faces.size()==4);BodyOwner edited;
@@ -187,8 +193,8 @@ void checkBoxRoundEdit(unsigned count) {
                 double r;DbVec3 n;
                 if(dbrep_box_round_info(loaded.p,f,&r,&n)==DB_OK){
                     ++strips;
-                    const double expected=top==double(.22f)&&n.x<-.5?.14:top;
-                    EXPECT(near(r,n.z<-.5?expected:.2));
+                    const double expected=target[n.x<-.5?0:1];
+                    EXPECT(std::abs(r-(n.z<-.5?expected:.2))<2e-8);
                 }
             }
             EXPECT(strips==12);

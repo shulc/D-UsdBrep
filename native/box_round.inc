@@ -55,9 +55,13 @@ BoxRounds inspectBoxRounds(SmBrep* solid) {
                 SmVector3d along(0,0,0);along[axis]=1;
                 if((along*cylinder->GetZAxis()).Length()>1e-8)continue;
                 int a=(axis+1)%3,b=(axis+2)%3;if(a>b)std::swap(a,b);
-                const double r=bounds.GetMax(a)-bounds.GetMin(a);
-                if(r<=eps||std::abs(r-cylinder->GetBotRadius())>eps||std::abs(r-(bounds.GetMax(b)-bounds.GetMin(b)))>eps)continue;
+                // A corner trim can extend slightly beyond the cylinder quadrant.
+                // Its coordinate span is then larger than the analytic radius.
+                const double r=cylinder->GetBotRadius();if(r<=eps)continue;
                 for(int i:{2*a,2*a+1})for(int j:{2*b,2*b+1}){
+                    const auto center=cylinder->GetOrigin();
+                    if(std::abs(center[a]+sideSign(i)*r-box.plane(i))>eps||
+                       std::abs(center[b]+sideSign(j)*r-box.plane(j))>eps)continue;
                     if(std::abs((i%2?bounds.GetMax(a):bounds.GetMin(a))-box.plane(i))>eps||
                        std::abs((j%2?bounds.GetMax(b):bounds.GetMin(b))-box.plane(j))>eps)continue;
                     bool circle=true;
@@ -131,70 +135,54 @@ template<class T> void mapRoundComponents(const SmTArray<T*>& old,const SmTArray
     }
 }
 
-// A three-edge corner can stay closed while its fitted transition loses tangency.
-void checkCornerSeams(const BoxRounds& box,double tolerance) {
+#include "box_corner_tangency.inc"
+
+bool cornerSeamsTangent(SmFace* face,double tolerance,int divisions) {
     constexpr double normalCosine=0.9999984769132877; // cos(0.1 degrees)
-    for(const auto& row:box.faces){
-        if(row.first.first>=0)continue;
-        SmTArray<SmEdge*> edges;row.second->GetEdges(edges);
-        for(auto edge:edges){
-            SmTArray<SmFace*> adj;edge->GetFaces(adj);
-            SmEdgeuse* uses[]={edge->GetEdgeuseOfFace(adj[0]),edge->GetEdgeuseOfFace(adj[1])};
-            require(uses[0]&&uses[1],"missing corner trim");
-            const auto interval=edge->GetInterval();
-            for(int sample=1;sample<40;++sample){
-                SmPoint3d point;
-                check(edge->GetCurve()->EvaluatePoint(interval.GetMin()+
-                    (interval.GetMax()-interval.GetMin())*sample/40.,point),"evaluate corner seam");
-                SmVector3d normals[2];
-                for(int i=0;i<2;++i){
-                    auto surface=adj[i]->GetSurface();
-                    const double t=uses[i]->GetOrientation()==SM_OT_SAME?sample/40.:(40-sample)/40.;
-                    SmPoint3d trim,position;
-                    check(uses[i]->NormalizedEvaluate(t,TRUE,trim),"evaluate corner trim");
-                    SmPoint2d uv(trim.x,trim.y);
-                    check(surface->EvaluatePoint(uv,position),"evaluate corner surface");
-                    require((position-point).Length()<=tolerance,"corner seam gap");
-                    check(surface->EvaluateNormal(uv,TRUE,TRUE,normals[i]),"corner seam normal");
-                }
-                const double length=normals[0].Length()*normals[1].Length();
-                require(length>0&&std::abs(normals[0].Dot(normals[1]))>=length*normalCosine,
-                        "corner seam exceeds tangency tolerance");
+    SmTArray<SmEdge*> edges;face->GetEdges(edges);
+    for(auto edge:edges){
+        SmTArray<SmFace*> adj;edge->GetFaces(adj);
+        require(adj.GetSize()==2,"open corner seam");
+        SmEdgeuse* uses[]={edge->GetEdgeuseOfFace(adj[0]),edge->GetEdgeuseOfFace(adj[1])};
+        require(uses[0]&&uses[1],"missing corner trim");
+        const auto interval=edge->GetInterval();
+        // Also sample inside the short endpoint spans where the twist is corrected.
+        constexpr double ends[]={1./1024,1./512,1./256,1.-1./256,1.-1./512,1.-1./1024};
+        for(int sample=1;sample<divisions+6;++sample){
+            const double fraction=sample<divisions?double(sample)/divisions:ends[sample-divisions];
+            SmPoint3d point;
+            check(edge->GetCurve()->EvaluatePoint(interval.GetMin()+
+                (interval.GetMax()-interval.GetMin())*fraction,point),"evaluate corner seam");
+            SmVector3d normals[2];
+            for(int i=0;i<2;++i){
+                auto surface=adj[i]->GetSurface();
+                const double t=uses[i]->GetOrientation()==SM_OT_SAME?fraction:1.-fraction;
+                SmPoint3d trim,position;
+                check(uses[i]->NormalizedEvaluate(t,TRUE,trim),"evaluate corner trim");
+                SmPoint2d uv(trim.x,trim.y);
+                check(surface->EvaluatePoint(uv,position),"evaluate corner surface");
+                require((position-point).Length()<=tolerance,"corner seam gap");
+                check(surface->EvaluateNormal(uv,TRUE,TRUE,normals[i]),"corner seam normal");
             }
+            const double length=normals[0].Length()*normals[1].Length();
+            require(length>0,"singular corner normal");
+            if(std::abs(normals[0].Dot(normals[1]))<length*normalCosine)return false;
         }
+    }
+    return true;
+}
+
+void checkCornerSeams(const BoxRounds& box,double tolerance) {
+    for(const auto& row:box.faces){
+        if(row.first.first>=0||cornerSeamsTangent(row.second,tolerance,40))continue;
+        fitCornerTangents(box,row.second,row.first.second,tolerance);
+        require(cornerSeamsTangent(row.second,tolerance,128),"corner seam exceeds tangency tolerance");
     }
 }
 
-std::unique_ptr<SmBrep> resizedBoxRounds(const DbBody* src,const uint32_t* faces,const double* targets,size_t count) {
-    body(src);
-    require(count&&count<=12&&faces&&targets,"expected one to twelve box rounds");
-    auto plan=inspectBoxRounds(body(src));
-    auto wanted=plan.radii;
-    std::set<Supports> selected;
-    for(size_t i=0;i<count;++i){
-        positive(targets[i]);
-        require(faces[i]<src->faces.GetSize(),"invalid face index");
-        const auto key=plan.roles.at(src->faces[faces[i]]);
-        require(wanted.count(key)&&selected.insert(key).second,"select distinct circular box rounds");
-        wanted[key]=targets[i];
-    }
-    // Preserve equality across SMB round trips. Machine-level noise between
-    // equal radii can select a different three-edge corner solution.
-    for(auto i=wanted.begin();i!=wanted.end();++i)
-        for(auto j=wanted.begin();j!=i;++j)
-            if(std::abs(i->second-j->second)<=64*std::numeric_limits<double>::epsilon()*
-                    std::max(i->second,j->second)){i->second=j->second;break;}
+std::unique_ptr<SmBrep> rebuildBoxRounds(const DbBody* src,const BoxRounds& plan,
+        const std::map<Supports,double>& wanted,double scale) {
     const auto size=plan.hi-plan.lo;
-    const double scale=(wanted.size()==12?200.:20.)/std::max({size.x,size.y,size.z});
-    for(auto& entry:wanted){
-        for(int plane:{entry.first.first,entry.first.second}){
-            int other=plane==entry.first.first?entry.first.second:entry.first.first;
-            Supports opposite{std::min(plane^1,other),std::max(plane^1,other)};
-            auto it=wanted.find(opposite);
-            const double clear=size[plane/2]-entry.second-(it==wanted.end()?0.:it->second);
-            require(entry.second*scale>1e-4&&clear*scale>1e-3,"radius would collapse a box face");
-        }
-    }
     auto result=create([&](SmBrep*& p){return SmApiCreateBox({0,0,0},size.x*scale,size.y*scale,size.z*scale,p);},"box supports");
     SmTArray<SmEdge*> edges,chosen;result->GetEdges(edges);
     SmTArray<double> radii;SmTArray<SmFilletSurfaceGeneratorType> profiles;
@@ -222,6 +210,60 @@ std::unique_ptr<SmBrep> resizedBoxRounds(const DbBody* src,const uint32_t* faces
     result->GetEdges(newEdges);result->GetVertices(newVertices);
     mapRoundComponents(src->edges,newEdges,plan,rebuilt);mapRoundComponents(src->vertices,newVertices,plan,rebuilt);
     return result;
+}
+
+std::unique_ptr<SmBrep> resizedBoxRounds(const DbBody* src,const uint32_t* faces,const double* targets,size_t count) {
+    body(src);
+    require(count&&count<=12&&faces&&targets,"expected one to twelve box rounds");
+    auto plan=inspectBoxRounds(body(src));
+    auto wanted=plan.radii;
+    std::set<Supports> selected;
+    for(size_t i=0;i<count;++i){
+        positive(targets[i]);
+        require(faces[i]<src->faces.GetSize(),"invalid face index");
+        const auto key=plan.roles.at(src->faces[faces[i]]);
+        require(wanted.count(key)&&selected.insert(key).second,"select distinct circular box rounds");
+        wanted[key]=targets[i];
+    }
+    // Preserve equality across SMB round trips. Machine-level noise between
+    // equal radii can select a different three-edge corner solution.
+    for(auto i=wanted.begin();i!=wanted.end();++i)
+        for(auto j=wanted.begin();j!=i;++j)
+            if(std::abs(i->second-j->second)<=64*std::numeric_limits<double>::epsilon()*
+                    std::max(i->second,j->second)){i->second=j->second;break;}
+    const auto size=plan.hi-plan.lo;
+    const double extent=std::max({size.x,size.y,size.z});
+    const double baseScale=(wanted.size()==12?200.:20.)/extent;
+    bool nearCoincident=false;
+    if(wanted.size()==12){
+        // SMLib can fail to intersect almost coincident corner trims at the
+        // usual working size. Keep the model nearer its native merging tolerance
+        // for this case. All twelve target radii are verified after rescaling.
+        for(int x:{0,1})for(int y:{2,3})for(int z:{4,5}){
+            const double a=wanted.at({x,y}),b=wanted.at({x,z}),c=wanted.at({y,z});
+            for(double gap:{std::abs(a-b),std::abs(a-c),std::abs(b-c)})
+                if(gap>0&&gap*baseScale<120*faceTolerance)nearCoincident=true;
+        }
+    }
+    for(auto& entry:wanted){
+        for(int plane:{entry.first.first,entry.first.second}){
+            int other=plane==entry.first.first?entry.first.second:entry.first.first;
+            Supports opposite{std::min(plane^1,other),std::max(plane^1,other)};
+            auto it=wanted.find(opposite);
+            const double clear=size[plane/2]-entry.second-(it==wanted.end()?0.:it->second);
+            require(entry.second*baseScale>1e-4&&clear*baseScale>1e-3,"radius would collapse a box face");
+        }
+    }
+    if(!nearCoincident)return rebuildBoxRounds(src,plan,wanted,baseScale);
+    // Near-coincident intersections are sensitive to the kernel's absolute
+    // tolerance. Retry once at an intermediate working size with identical
+    // physical radii if the first candidate cannot be constructed or verified.
+    try {
+        return rebuildBoxRounds(src,plan,wanted,40./extent);
+    } catch(const Failure&) {
+        error_text[0]=0;kernel_status=0;
+        return rebuildBoxRounds(src,plan,wanted,100./extent);
+    }
 }
 }
 
