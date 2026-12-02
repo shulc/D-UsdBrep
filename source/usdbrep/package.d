@@ -6,6 +6,7 @@ import usdbrep.c;
 import std.string : fromStringz, toStringz;
 public alias Vec3=DbVec3;
 public alias Bounds=DbBounds;
+public alias BoxControls=DbBoxControls;
 public alias TopologyCounts=DbCounts;
 public alias EdgeInfo=DbEdgeInfo;
 public alias ComponentLabel=DbLabel;
@@ -94,6 +95,17 @@ struct Body {
     Body resizedBoxRounds(scope const(uint)[] faces,scope const(double)[] radii) const {
         if(faces.length!=radii.length)throw new Exception("Each box round requires a radius");
         DbBody* p;check(dbrep_resize_box_rounds(handle_,faces.ptr,radii.ptr,faces.length,&p));return Body(p);
+    }
+    /// Controls are paired with this body's stable, dense face labels.
+    BoxControls boxControls() const {
+        BoxControls result;check(dbrep_box_controls(handle_,&result));return result;
+    }
+    uint[2] boxControlTarget(scope const ref BoxControls controls,ComponentDomain domain,uint ordinal) const {
+        uint[2] corners;
+        check(dbrep_box_control_target(handle_,&controls,domain,ordinal,&corners[0],&corners[1]));return corners;
+    }
+    Body movedBoxControl(scope const ref BoxControls controls,ComponentDomain domain,uint ordinal,Vec3 delta,out BoxControls updated) const {
+        DbBody* result;check(dbrep_move_box_control(handle_,&controls,domain,ordinal,delta,&updated,&result));return Body(result);
     }
     DbVec3 planarFaceNormal(uint face) const {DbVec3 n;check(dbrep_planar_face_normal(handle_,face,&n));return n;}
     Body movedPlanarFace(uint face,double distance) const {

@@ -318,11 +318,12 @@ DbStatus dbrep_move_box_control(const DbBody* b,const DbBoxControls* data,uint32
     DbBoxControls next{};
     auto status=produce(out,[&]{
         body(b);require(data&&updated,"missing controls");next=*data;
-        try{return movedControls(b,next,mode,ordinal,delta,false);}
+        bool retryBlend=false;
+        try{return movedControls(b,next,mode,ordinal,delta,false,retryBlend);}
         catch(const Failure&){
-            if(b->faces.GetSize()!=26&&b->faces.GetSize()!=10)throw;
+            if(!retryBlend||(b->faces.GetSize()!=26&&b->faces.GetSize()!=10))throw;
             next=*data;error_text[0]=0;kernel_status=0;
-            return movedControls(b,next,mode,ordinal,delta,true);
+            return movedControls(b,next,mode,ordinal,delta,true,retryBlend);
         }
     });
     if(updated)*updated=status==DB_OK?next:DbBoxControls{};

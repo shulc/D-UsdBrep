@@ -305,7 +305,7 @@ BoxRounds identifyBuiltControls(SmBrep* solid,const ControlPoints& p,const DbBox
     return result;
 }
 std::unique_ptr<SmBrep> movedControls(const DbBody* b,DbBoxControls& controls,
-        unsigned mode,unsigned ordinal,DbVec3 delta,bool coons){
+        unsigned mode,unsigned ordinal,DbVec3 delta,bool coons,bool& retryBlend){
     point(delta);auto old=storedRoles(b,controls);
     auto target=resolveControl(b,old,mode,ordinal);
     ControlPoints points;
@@ -320,7 +320,7 @@ std::unique_ptr<SmBrep> movedControls(const DbBody* b,DbBoxControls& controls,
     checkControlCell(points);
     auto result=buildSupports(points);
     struct Reset {~Reset(){dbrepCoonsControlCorner=false;}} reset;
-    dbrepCoonsControlCorner=coons;
+    dbrepCoonsControlCorner=coons;retryBlend=true;
     if(coons&&b->faces.GetSize()==10){
         // Opposite rounds never meet. Intersect the two solids to trim the
         // four pairwise mitres when the simultaneous corner solve fails.
@@ -340,6 +340,7 @@ std::unique_ptr<SmBrep> movedControls(const DbBody* b,DbBoxControls& controls,
         require(joined==result.get(),"unexpected mitre result");
     }else filletSupports(result.get(),controls,scale);
     auto newBox=identifyBuiltControls(result.get(),points,controls,scale);
+    retryBlend=false;
     std::map<unsigned,SmFace*> byRole;
     BoxRounds oldBox;
     for(auto row:old)byRole[row.second]=row.first;

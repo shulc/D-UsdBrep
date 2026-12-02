@@ -63,7 +63,11 @@ void fitCornerTangents(const BoxRounds& box,SmFace* face,int corner,double toler
     // At a clamped boundary the transverse derivative is degree / first knot
     // span times the first control-point difference. Project at the Greville
     // sites and iterate because adjacent basis functions share control points.
-    for(unsigned pass=0;pass<8;++pass)for(const auto& side:sides){
+    // Only interior poles change. The positions and target surface normals
+    // of boundary Greville sites remain fixed throughout all eight passes.
+    std::vector<std::vector<SmVector3d>> targetNormals(sides.size());
+    for(unsigned pass=0;pass<8;++pass)for(size_t sideIndex=0;sideIndex<sides.size();++sideIndex){
+        const auto& side=sides[sideIndex];
         const int axis=side.fixed==SM_SP_U?0:1;
         const auto n=s->GetNumberControlPoints(side.fixed),m=s->GetNumberControlPoints(side.varying);
         const auto row=side.upper?n-2:1;
@@ -75,12 +79,14 @@ void fitCornerTangents(const BoxRounds& box,SmFace* face,int corner,double toler
             uv[1-axis]=s->GetGrevilleAbscissa(side.varying,k);
             SmVector3d pv[4];check(s->Evaluate(uv,1,1,TRUE,TRUE,TRUE,pv,FALSE),"evaluate corner derivatives");
             SmVector3d normal(0,0,0);
-            if(shaped){
+            if(shaped&&pass){normal=targetNormals[sideIndex][k-1];}
+            else if(shaped){
                 auto neighbor=box.faces.at(side.supports)->GetSurface();
                 SmPoint3d nearest;SmTArray<SmPoint2d> choices;double distance;
                 check(SmApiSurfaceClosestPoint(neighbor,pv[0],nearest,choices,distance),"control neighbor UV");
                 require(choices.GetSize()&&distance<=tolerance,"corner misses neighboring surface");
                 check(neighbor->EvaluateNormal(choices[0],TRUE,TRUE,normal),"control neighbor normal");
+                targetNormals[sideIndex].push_back(normal);
             }else if(side.supports.first==side.supports.second){
                 normal[side.supports.first/2]=1;
             }else for(int plane:{side.supports.first,side.supports.second}){
