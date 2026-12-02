@@ -38,7 +38,7 @@ std::vector<CornerBoundary> cornerBoundaries(const BoxRounds& box,SmFace* face,S
     return sides;
 }
 
-void fitCornerTangents(const BoxRounds& box,SmFace* face,int corner,double tolerance) {
+void fitCornerTangents(const BoxRounds& box,SmFace* face,int corner,double tolerance,bool shaped=false) {
     auto s=dynamic_cast<SmBSplineSurface*>(face->GetSurface());
     require(s,"expected a spline corner");
     const auto sides=cornerBoundaries(box,face,s);
@@ -75,7 +75,13 @@ void fitCornerTangents(const BoxRounds& box,SmFace* face,int corner,double toler
             uv[1-axis]=s->GetGrevilleAbscissa(side.varying,k);
             SmVector3d pv[4];check(s->Evaluate(uv,1,1,TRUE,TRUE,TRUE,pv,FALSE),"evaluate corner derivatives");
             SmVector3d normal(0,0,0);
-            if(side.supports.first==side.supports.second){
+            if(shaped){
+                auto neighbor=box.faces.at(side.supports)->GetSurface();
+                SmPoint3d nearest;SmTArray<SmPoint2d> choices;double distance;
+                check(SmApiSurfaceClosestPoint(neighbor,pv[0],nearest,choices,distance),"control neighbor UV");
+                require(choices.GetSize()&&distance<=tolerance,"corner misses neighboring surface");
+                check(neighbor->EvaluateNormal(choices[0],TRUE,TRUE,normal),"control neighbor normal");
+            }else if(side.supports.first==side.supports.second){
                 normal[side.supports.first/2]=1;
             }else for(int plane:{side.supports.first,side.supports.second}){
                 const double center=box.plane(plane)-sideSign(plane)*box.radii.at(side.supports);

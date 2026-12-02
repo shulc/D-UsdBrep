@@ -19,6 +19,13 @@ typedef struct DbCurve DbCurve;
 typedef struct DbMesh DbMesh;
 typedef struct DbVec3 { double x, y, z; } DbVec3;
 typedef struct DbBounds { DbVec3 min, max; } DbBounds;
+/* Local sharp supports. Each bit in face_roles selects one of the six sides;
+ * roles are indexed by the caller's dense, one-based face label minus one. */
+typedef struct DbBoxControls {
+    DbVec3 corners[8];
+    double radii[12];
+    uint8_t face_roles[26];
+} DbBoxControls;
 typedef struct DbCounts { size_t vertices, edges, faces; } DbCounts;
 typedef struct DbEdgeInfo { DbVec3 start, end; double length; } DbEdgeInfo;
 typedef struct DbClosest { DbVec3 point; double distance; } DbClosest;
@@ -109,8 +116,15 @@ DbStatus dbrep_rotate(const DbBody* body, DbVec3 origin, DbVec3 axis, double deg
 DbStatus dbrep_scale(const DbBody* body, DbVec3 factors, DbBody** out);
 /* Remove the positive side of the plane, leaving an OPEN boundary (no cap). */
 DbStatus dbrep_cut(const DbBody* body, DbVec3 origin, DbVec3 normal, DbBody** out);
-/* Edge indices belong to this exact body. Copies map selected topology using
- * SMLib's explicit source-to-copy map, never by assuming traversal order. */
+/* Control data describes one exact revision with unique dense 1-based face
+ * labels. Persist it alongside the returned body. Domain 0 selects a corner,
+ * domain 1 a longitudinal edge. Indices address the supplied body's topology.
+ * The caller supplies a displacement in local coordinates for both endpoints. */
+DbStatus dbrep_box_controls(const DbBody*,DbBoxControls* out);
+DbStatus dbrep_box_control_target(const DbBody*,const DbBoxControls*,uint32_t domain,uint32_t ordinal,
+                                  uint32_t* first,uint32_t* last);
+DbStatus dbrep_move_box_control(const DbBody*,const DbBoxControls*,uint32_t domain,uint32_t ordinal,
+                                DbVec3 local_delta,DbBoxControls* updated,DbBody** out);
 /* Move an outer planar cap of a prismatic solid along its outward normal.
  * Parallel straight walls change length; cap blends translate rigidly. The
  * operation preserves user labels and rejects unsupported wall topology. */

@@ -200,6 +200,9 @@ DbVec3 normal(SmPolyVertex* v,SmFace* face) {
 #include <SmFilletSolver.h>
 #include "box_round.inc"
 
+thread_local bool dbrepCoonsControlCorner=false;
+#include "box_control.inc"
+
 extern "C" {
 uint32_t dbrep_abi_version(void){return 1;}
 const char* dbrep_upstream_commit(void){return DB_UPSTREAM_COMMIT;}
@@ -300,6 +303,31 @@ DbStatus dbrep_scale(const DbBody* b,DbVec3 factors,DbBody** out){return changed
     return SmApiScale(p,native(factors));});}
 DbStatus dbrep_cut(const DbBody* b,DbVec3 origin,DbVec3 n,DbBody** out){return changed(b,out,"cut",[&](SmBrep* p){
     point(origin);direction(n);return SmApiCut(p,native(origin),native(n));});}
+DbStatus dbrep_box_controls(const DbBody* b,DbBoxControls* out){
+    if(out)*out={};
+    return guarded([&]{require(out,"missing controls output");*out=recognizeControls(b);});
+}
+DbStatus dbrep_box_control_target(const DbBody* b,const DbBoxControls* data,uint32_t mode,uint32_t ordinal,uint32_t* first,uint32_t* last){
+    if(first)*first=0;
+    if(last)*last=0;
+    return guarded([&]{body(b);require(data&&first&&last,"missing box control arguments");
+        auto ids=resolveControl(b,storedRoles(b,*data),mode,ordinal);*first=ids.first;*last=ids.second;});
+}
+DbStatus dbrep_move_box_control(const DbBody* b,const DbBoxControls* data,uint32_t mode,uint32_t ordinal,
+                                DbVec3 delta,DbBoxControls* updated,DbBody** out){
+    DbBoxControls next{};
+    auto status=produce(out,[&]{
+        body(b);require(data&&updated,"missing controls");next=*data;
+        try{return movedControls(b,next,mode,ordinal,delta,false);}
+        catch(const Failure&){
+            if(b->faces.GetSize()!=26&&b->faces.GetSize()!=10)throw;
+            next=*data;error_text[0]=0;kernel_status=0;
+            return movedControls(b,next,mode,ordinal,delta,true);
+        }
+    });
+    if(updated)*updated=status==DB_OK?next:DbBoxControls{};
+    return status;
+}
 DbStatus dbrep_planar_face_normal(const DbBody* b,uint32_t face,DbVec3* out) {
     if(out)*out={};
     return guarded([&]{require(out,"output is null");*out=plain(faceBands(b,face).axis);});

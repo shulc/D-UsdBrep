@@ -48,17 +48,22 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/SmCurve.cpp" CONTENT "${CURVE_
 list(REMOVE_ITEM SMLIB_SOURCES "${CURVE_SOURCE}")
 list(APPEND SMLIB_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/SmCurve.cpp")
 # Bound adaptive fillet refinement at the resolution of its law parameter.
-set(INTERSECTOR_SOURCE "${USDBREP_SOURCE}/source/SMLib/src/SmSurfaceIntersector.cpp")
-set(INTERSECTOR_COPY "${CMAKE_CURRENT_BINARY_DIR}/SmSurfaceIntersector.cpp")
-set(INTERSECTOR_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/native/fillet-law-subdivision.patch")
-add_custom_command(OUTPUT "${INTERSECTOR_COPY}"
-    COMMAND "${CMAKE_COMMAND}" -E copy "${INTERSECTOR_SOURCE}" "${INTERSECTOR_COPY}"
-    COMMAND "${GIT_EXECUTABLE}" apply --no-index "${INTERSECTOR_PATCH}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-    DEPENDS "${INTERSECTOR_SOURCE}" "${INTERSECTOR_PATCH}"
-    VERBATIM)
-list(REMOVE_ITEM SMLIB_SOURCES "${INTERSECTOR_SOURCE}")
-list(APPEND SMLIB_SOURCES "${INTERSECTOR_COPY}")
+function(patch_kernel_source name patch)
+    set(source "${USDBREP_SOURCE}/source/SMLib/src/${name}")
+    set(copy "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+    set(diff "${CMAKE_CURRENT_SOURCE_DIR}/native/${patch}")
+    add_custom_command(OUTPUT "${copy}"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${source}" "${copy}"
+        COMMAND "${GIT_EXECUTABLE}" apply --no-index "${diff}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+        DEPENDS "${source}" "${diff}"
+        VERBATIM)
+    list(REMOVE_ITEM SMLIB_SOURCES "${source}")
+    list(APPEND SMLIB_SOURCES "${copy}")
+    set(SMLIB_SOURCES "${SMLIB_SOURCES}" PARENT_SCOPE)
+endfunction()
+patch_kernel_source(SmSurfaceIntersector.cpp fillet-law-subdivision.patch)
+patch_kernel_source(SmFilletCorner.cpp control-corner.patch)
 add_library(usdbrep_kernel OBJECT ${SMLIB_SOURCES} ${SMAPI_SOURCES})
 target_include_directories(usdbrep_kernel PUBLIC
     "${USDBREP_SOURCE}/source/SMLib/inc" "${USDBREP_SOURCE}/source/SM_API/inc")

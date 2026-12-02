@@ -205,7 +205,65 @@ void checkBoxRoundEdit(unsigned count) {
     std::remove(path);
 }
 
+void checkControlMove(unsigned count,bool mixed){
+    BodyOwner box,rounded,changed,tagged,loaded;
+    OK(dbrep_box({-1,-1,-1},{2,2,2},&box.p));
+    auto source=box.p;
+    std::vector<uint32_t> edges;
+    for(uint32_t i=0;i<12;++i){
+        DbEdgeInfo e;OK(dbrep_edge_info(source,i,&e));
+        if(count==12||(e.start.z==1&&e.end.z==1&&(count==4||(count==1&&e.start.y==1&&e.end.y==1))))
+            edges.push_back(i);
+    }
+    EXPECT(edges.size()==count);
+    if(count){
+        OK(dbrep_fillet(source,edges.data(),count,.2,DB_CIRCULAR,1,&rounded.p));
+        source=rounded.p;
+    }
+    DbCounts n;OK(dbrep_counts(source,&n));
+    if(mixed){
+        std::vector<uint32_t> ids;std::vector<double> rs;
+        for(uint32_t i=0;i<n.faces;++i){
+            double radius;DbVec3 norm;
+            if(dbrep_box_round_info(source,i,&radius,&norm)==DB_OK&&norm.z<-.5&&(norm.x<-.5||norm.y<-.5)){
+                ids.push_back(i);rs.push_back(norm.x<-.5?.16:.12);
+            }
+        }
+        EXPECT(ids.size()==2);
+        OK(dbrep_resize_box_rounds(source,ids.data(),rs.data(),ids.size(),&changed.p));source=changed.p;
+        OK(dbrep_counts(source,&n));
+    }
+    std::vector<DbLabel> vertices(n.vertices),edgeLabels(n.edges),faces(n.faces);
+    for(auto labels:{&vertices,&edgeLabels,&faces})for(uint32_t i=0;i<labels->size();++i)(*labels)[i]={i+1,3};
+    OK(dbrep_with_component_labels(source,vertices.data(),vertices.size(),edgeLabels.data(),edgeLabels.size(),
+        faces.data(),faces.size(),&tagged.p));
+    const char* path="box-controls.smb";
+    OK(dbrep_write_smb(tagged.p,path,1));OK(dbrep_read_smb(path,1,&loaded.p));std::remove(path);
+    DbBoxControls controls{};OK(dbrep_box_controls(loaded.p,&controls));
+    for(unsigned mode:{0u,1u}){
+        unsigned ordinal=0,limit=mode?n.edges:n.vertices;
+        for(;ordinal<limit;++ordinal){
+            uint32_t first,last;
+            if(dbrep_box_control_target(loaded.p,&controls,mode,ordinal,&first,&last)==DB_OK&&last==7&&first==(mode?6u:7u))break;
+        }
+        EXPECT(ordinal<limit);
+        for(double delta:{-.2,.02,.2}){
+            BodyOwner result;DbBoxControls next{};
+            OK(dbrep_move_box_control(loaded.p,&controls,mode,ordinal,{0,0,delta},&next,&result.p));
+            for(unsigned k=0;k<8;++k){
+                EXPECT(near(next.corners[k].x,controls.corners[k].x)&&near(next.corners[k].y,controls.corners[k].y));
+                EXPECT(near(next.corners[k].z,controls.corners[k].z+(k==7||(mode&&k==6)?delta:0)));
+            }
+            EXPECT(!std::memcmp(next.radii,controls.radii,sizeof(next.radii)));
+            int32_t manifold;OK(dbrep_is_manifold(result.p,&manifold));EXPECT(manifold);
+        }
+        BodyOwner invalid;DbBoxControls rejected{};
+        EXPECT(dbrep_move_box_control(loaded.p,&controls,mode,ordinal,{0,0,-3},&rejected,&invalid.p)!=DB_OK&&!invalid.p);
+    }
+}
+
 int main(){
+    for(unsigned count:{0,1,4,12}){checkControlMove(count,false);if(count>=4)checkControlMove(count,true);}
     for(unsigned count:{1,4,12})checkBoxRoundEdit(count);
     EXPECT(dbrep_abi_version()==1);EXPECT(std::strlen(dbrep_upstream_commit())==40);
     OK(dbrep_initialize());

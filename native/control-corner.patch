@@ -1,0 +1,12 @@
+--- a/SmFilletCorner.cpp
++++ b/SmFilletCorner.cpp
+@@ -1958,7 +1958,8 @@
+   // if an AnalyticSurface can approx FilletCorner->Curves to tol, 
+   //   Make and store that AnalyticSurface in m_vSurfaces, and return TRUE
+   // else return FALSE.
+-  SmBoolean bSuccess = MakeAnalyticCornerSurface();
++  extern thread_local bool dbrepCoonsControlCorner;
++  SmBoolean bSuccess = !dbrepCoonsControlCorner && MakeAnalyticCornerSurface();
+ 
+   if( ! bSuccess )
+     {

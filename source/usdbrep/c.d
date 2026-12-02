@@ -6,6 +6,7 @@ struct DbBody;
 struct DbCurve;
 struct DbMesh;
 struct DbVec3 { double x=0, y=0, z=0; }
+struct DbBoxControls { DbVec3[8] corners; double[12] radii; ubyte[26] face_roles; }
 struct DbBounds { DbVec3 min, max; }
 struct DbCounts { size_t vertices, edges, faces; }
 struct DbEdgeInfo { DbVec3 start, end; double length=0; }
@@ -74,6 +75,9 @@ extern(C) nothrow @nogc {
     DbStatus dbrep_rotate(const(DbBody)*,DbVec3,DbVec3,double,DbBody**);
     DbStatus dbrep_scale(const(DbBody)*,DbVec3,DbBody**);
     DbStatus dbrep_cut(const(DbBody)*,DbVec3,DbVec3,DbBody**);
+    DbStatus dbrep_box_controls(const(DbBody)*,DbBoxControls*);
+    DbStatus dbrep_box_control_target(const(DbBody)*,const(DbBoxControls)*,uint,uint,uint*,uint*);
+    DbStatus dbrep_move_box_control(const(DbBody)*,const(DbBoxControls)*,uint,uint,DbVec3,DbBoxControls*,DbBody**);
     DbStatus dbrep_planar_face_normal(const(DbBody)*,uint,DbVec3*);
     DbStatus dbrep_move_planar_face(const(DbBody)*,uint,double,DbBody**);
     DbStatus dbrep_box_round_info(const(DbBody)*,uint,double*,DbVec3*);
