@@ -174,7 +174,9 @@ void checkBoxRoundEdit(unsigned count) {
         const double upper[][2]={
             {.200001,.200001},{.199999,.199999},{.2,.200001},{.2,.199999},
             {.200001,.2},{.199999,.2},{.120001,.200001},{.119999,.199999},{.1201,.2001},{.121,.201},{.119,.199},{.122,.202},{.136,.216},
-            {double(.12f)+double(.22f)-.2f,double(.22f)},{.24,.24},{.15,.15}
+            {double(.12f)+double(.22f)-.2f,double(.22f)},{.24,.24},{.15,.15},
+            // A law span reaches two adjacent doubles while fitting this corner.
+            {double(.12f)+0.5989999175071716-.2f,0.5989999175071716}
         };
         for(const auto& target:upper){
             std::vector<uint32_t> faces;std::vector<double> radii;

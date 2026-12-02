@@ -1,0 +1,34 @@
+--- a/SmSurfaceIntersector.cpp
++++ b/SmSurfaceIntersector.cpp
+@@ -7925,6 +7925,13 @@
+   SmTArray<SmTsectPnt*> sCurvePnts;
+   sCurvePnts.Add(pFirst);
+ 
++  // Use the same law parameter and midpoint arithmetic as SplitSpan.
++  const auto canSubdivide = [](const SmTsectPnt *first, const SmTsectPnt *last) {
++    const double a = first->m_adUserDoubles[1], b = last->m_adUserDoubles[1];
++    const double mid = (a + b) / 2.0;
++    return (a < mid && mid < b) || (b < mid && mid < a);
++  };
++
+   while (sStack.GetSize() > 1) 
+     {
+       SmTsectPnt * pCurr = sStack.GetLast();
+@@ -7977,6 +7984,8 @@
+           // If need to subdivide more create mid point and put it back on
+           // stack along with the pCurr.
+           
++          // Accuracy failed. Requeueing the same interval cannot improve it.
++          if (!canSubdivide(pCurr, pNext)) { return SM_ERR; }
+           sStack.Add(pNewTSP);
+           sStack.Add(pCurr);
+ #ifdef SM_DEBUG_CODE
+@@ -8040,6 +8049,8 @@
+             }
+           if (bSplit) 
+             {
++              // This span already meets tolerance. Balancing is optional.
++              if (!canSubdivide(pCurr, pNext)) { continue; }
+               SmTsectPnt * pNewTsect = NULL;
+               SER(SplitSpan(pCurr,
+                             pNext,
